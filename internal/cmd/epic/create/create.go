@@ -158,7 +158,9 @@ func (cc *createCmd) getQuestions(projectType string) []*survey.Question {
 
 	var defaultBody string
 
-	if cc.params.Template != "" || cmdutil.StdinHasData() {
+	// Read template or stdin only if nothing is passed to --body, else we may
+	// block on a stdin that is not a terminal but never reaches EOF.
+	if cc.params.Body == "" && (cc.params.Template != "" || cmdutil.StdinHasData()) {
 		b, err := cmdutil.ReadFile(cc.params.Template)
 		if err != nil {
 			cmdutil.Failed("Error: %s", err)
