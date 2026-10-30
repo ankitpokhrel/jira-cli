@@ -240,21 +240,21 @@ func TestCFAccessRoundTripper(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
-// captureStdout redirects os.Stdout to a pipe, runs fn, then returns
+// captureStderr redirects os.Stderr to a pipe, runs fn, then returns
 // whatever was written. This is used to verify debug output.
-func captureStdout(t *testing.T, fn func()) string {
+func captureStderr(t *testing.T, fn func()) string {
 	t.Helper()
 
-	origStdout := os.Stdout
+	origStderr := os.Stderr
 	r, w, err := os.Pipe()
 	require.NoError(t, err)
 
-	os.Stdout = w
+	os.Stderr = w
 
 	fn()
 
 	require.NoError(t, w.Close())
-	os.Stdout = origStdout
+	os.Stderr = origStderr
 
 	var buf bytes.Buffer
 	_, err = io.Copy(&buf, r)
@@ -298,7 +298,7 @@ func TestDumpRedactsAuthorizationHeader(t *testing.T) {
 				Debug:    true,
 			}, WithTimeout(3*time.Second))
 
-			output := captureStdout(t, func() {
+			output := captureStderr(t, func() {
 				resp, err := client.GetV2(context.Background(), "/search", nil)
 				require.NoError(t, err)
 				_ = resp.Body.Close()
@@ -318,7 +318,7 @@ func TestDumpRedactsAuthorizationHeader(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer super-secret-mtls-token")
 
-		output := captureStdout(t, func() {
+		output := captureStderr(t, func() {
 			dump(req, nil)
 		})
 
@@ -346,7 +346,7 @@ func TestDumpPreservesOriginalHeaders(t *testing.T) {
 		Debug:    true,
 	}, WithTimeout(3*time.Second))
 
-	_ = captureStdout(t, func() {
+	_ = captureStderr(t, func() {
 		resp, err := client.GetV2(context.Background(), "/search", nil)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
@@ -367,7 +367,7 @@ func TestDumpWithNoAuthorizationHeader(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, server.URL+"/test", http.NoBody)
 	require.NoError(t, err)
 
-	output := captureStdout(t, func() {
+	output := captureStderr(t, func() {
 		dump(req, nil)
 	})
 
@@ -392,7 +392,7 @@ func TestDumpWithMultipleAuthorizationValues(t *testing.T) {
 	req.Header.Add("Authorization", "Bearer token-one")
 	req.Header.Add("Authorization", "Bearer token-two")
 
-	output := captureStdout(t, func() {
+	output := captureStderr(t, func() {
 		dump(req, nil)
 	})
 
