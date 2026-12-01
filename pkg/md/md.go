@@ -1,6 +1,8 @@
 package md
 
 import (
+	"strings"
+
 	cf "github.com/kentaro-m/blackfriday-confluence"
 	bf "github.com/russross/blackfriday/v2"
 
@@ -16,7 +18,23 @@ func ToJiraMD(md string) string {
 	renderer := &cf.Renderer{Flags: cf.IgnoreMacroEscaping}
 	r := bf.New(bf.WithRenderer(renderer), bf.WithExtensions(bf.CommonExtensions))
 
-	return string(renderer.Render(r.Parse([]byte(md))))
+	var rendered strings.Builder
+	var paragraphStart int
+	r.Parse([]byte(md)).Walk(func(node *bf.Node, entering bool) bf.WalkStatus {
+		before := rendered.Len()
+		if node.Type == bf.Paragraph && entering {
+			paragraphStart = before
+		}
+		status := renderer.RenderNode(&rendered, node, entering)
+		// The renderer forgets that it wrote plain text before the first
+		// markup node, so it can omit the separator after a paragraph.
+		if node.Type == bf.Paragraph && !entering && node.Next != nil &&
+			node.Parent.Type != bf.Item && before > paragraphStart && rendered.Len() == before {
+			rendered.WriteString("\n\n")
+		}
+		return status
+	})
+	return rendered.String()
 }
 
 // FromJiraMD translates Jira flavored markdown to CommonMark.

@@ -1,6 +1,7 @@
 package md
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -106,4 +107,27 @@ func main\(\) {
 }` + "```\n\n"
 
 	assert.Equal(t, expected, ToJiraMD(jfm))
+}
+
+func TestToJiraMDSeparatesParagraphFromFollowingBlock(t *testing.T) {
+	tests := []struct {
+		name     string
+		markdown string
+		prefix   string
+	}{
+		{"list", "Intro.\n\n- a\n- b", "Intro.\n\n* a\n* b"},
+		{"heading", "Intro.\n\n## H\n\ntext", "Intro.\n\nh2. H\ntext"},
+		{"horizontal rule", "Intro.\n\n***", "Intro.\n\n----"},
+		{"second paragraph", "P1\n\nP2\n\n- a", "P1\n\nP2\n\n* a"},
+		{"quote", "Intro.\n\n> quote", "Intro.\n\n{quote}\nquote"},
+		{"code", "Intro.\n\n```go\nx\n```", "Intro.\n\n{code:language=go}"},
+		{"table", "Intro.\n\n| a | b |\n|---|---|\n| 1 | 2 |", "Intro.\n\n||a||b||"},
+		{"existing inline formatting", "Intro **bold**\n\n- a", "Intro *bold*\n\n* a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ToJiraMD(tt.markdown)
+			assert.True(t, strings.HasPrefix(got, tt.prefix), "%q", got)
+		})
+	}
 }
