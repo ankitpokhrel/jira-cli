@@ -192,7 +192,9 @@ func (ac *addCmd) getQuestions() []*survey.Question {
 		defaultBody string
 	)
 
-	if ac.params.template != "" || cmdutil.StdinHasData() {
+	// Read template or stdin only if no body is given, else we may block on
+	// a stdin that is not a terminal but never reaches EOF.
+	if ac.params.body == "" && (ac.params.template != "" || cmdutil.StdinHasData()) {
 		b, err := cmdutil.ReadFile(ac.params.template)
 		if err != nil {
 			cmdutil.Failed("Error: %s", err)
