@@ -351,12 +351,20 @@ func TestAssignIssue(t *testing.T) {
 	var (
 		apiVersion2          bool
 		unexpectedStatusCode bool
+		expectedBodies       []string
 	)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "PUT", r.Method)
 		assert.Equal(t, "application/json", r.Header.Get("Accept"))
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
+
+		actualBody := new(strings.Builder)
+		_, _ = io.Copy(actualBody, r.Body)
+		if len(expectedBodies) > 0 {
+			assert.JSONEq(t, expectedBodies[0], actualBody.String())
+			expectedBodies = expectedBodies[1:]
+		}
 
 		if apiVersion2 {
 			assert.Equal(t, "/rest/api/2/issue/TEST-1/assignee", r.URL.Path)
@@ -375,14 +383,25 @@ func TestAssignIssue(t *testing.T) {
 
 	client := NewClient(Config{Server: server.URL}, WithTimeout(3*time.Second))
 
+	expectedBodies = []string{`{"accountId":"a12b3"}`, `{"accountId":null}`, `{"accountId":"-1"}`}
+
 	err := client.AssignIssue("TEST-1", "a12b3")
 	assert.NoError(t, err)
 
 	err = client.AssignIssue("TEST-1", "none")
 	assert.NoError(t, err)
 
+	err = client.AssignIssue("TEST-1", "default")
+	assert.NoError(t, err)
+
 	apiVersion2 = true
+	expectedBodies = []string{`{"name":null}`}
+
+	err = client.AssignIssueV2("TEST-1", "none")
+	assert.NoError(t, err)
+
 	unexpectedStatusCode = true
+	expectedBodies = []string{`{"name":"-1"}`}
 
 	err = client.AssignIssueV2("TEST-1", "default")
 	assert.Error(t, &ErrUnexpectedResponse{}, err)
