@@ -33,7 +33,8 @@ in plain view. A --no-truncate flag will display all available fields in plain m
 
 In the in-app details opened with v, press / to view another ticket by key, or enter
 a number for the current ticket's project. Esc/CtrlC cancels the prompt. Switching
-tickets preserves the underlying list; q/Esc from details still returns to that list.
+tickets preserves the underlying list. Esc goes back through opened tickets, then
+returns to the list when history is empty; q returns directly to the list.
 
 Experimental --comment-threads reads native threads in in-app issue details on Jira
 Cloud using API-token Basic auth. Server/local installations and other authentication

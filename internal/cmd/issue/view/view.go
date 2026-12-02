@@ -3,7 +3,9 @@ package view
 
 import (
 	"fmt"
+	"os"
 
+	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -12,10 +14,20 @@ import (
 	tuiView "github.com/ankitpokhrel/jira-cli/internal/view"
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
 	"github.com/ankitpokhrel/jira-cli/pkg/jira/filter/issue"
+	"github.com/ankitpokhrel/jira-cli/pkg/tui"
 )
 
 const (
 	helpText = `View displays contents of an issue.
+
+On an interactive terminal, opens the in-app detail screen: c composes a top-level
+comment, r chooses a native thread to reply to, / opens another ticket, CtrlR/F5
+reloads, Esc goes back through opened tickets, and q exits. Once history is empty,
+Esc exits too. A bare number in the / prompt uses the current ticket's project.
+Comments and replies are sent only after explicit Post. These controls
+match the issue list's v details; no external pager is used in this mode.
+--plain, --raw, and redirected output stay non-interactive. HTTP diagnostics from
+--debug are suppressed in fullscreen mode.
 
 Experimental --comment-threads reads native threads on Jira Cloud using API-token
 Basic auth. Server/local installations and other authentication types are unsupported.
@@ -23,9 +35,8 @@ Basic auth. Server/local installations and other authentication types are unsupp
 Roots are newest-first, replies oldest-first. Default output remains flat. Read-only
 thread queries use private GraphQL persisted operations, which may change; failures
 are reported rather than guessing reply relationships. Uses configured credentials,
-not HAR files or browser cookies. In the interactive list's in-app details, c posts a
-top-level comment and r chooses a thread for a reply. Replies use a separate mutation
-after explicit Post and support unrestricted Software/Business threads only.`
+not HAR files or browser cookies. Replies use a separate mutation after explicit
+Post and support unrestricted Software/Business threads only.`
 	examples = `$ jira issue view ISSUE-1
 
 # Show 5 recent comments when viewing the issue
@@ -106,8 +117,8 @@ func viewRaw(cmd *cobra.Command, args []string) {
 	fmt.Println(apiResp)
 }
 
-// viewPretty honors explicit zero-comment requests and opts into native thread
-// loading only when requested, leaving flat reads on the installation-aware proxy.
+// viewPretty opens shared details before fetching on capable terminals; static
+// output keeps its existing renderer, comment limits, and installation-aware reads.
 func viewPretty(cmd *cobra.Command, args []string) {
 	debug, err := cmd.Flags().GetBool(flagDebug)
 	cmdutil.ExitIfError(err)
@@ -124,12 +135,24 @@ func viewPretty(cmd *cobra.Command, args []string) {
 	commentThreads, err := cmd.Flags().GetBool(flagCommentThreads)
 	cmdutil.ExitIfError(err)
 
+	plain, err := cmd.Flags().GetBool(flagPlain)
+	cmdutil.ExitIfError(err)
+
 	key := cmdutil.GetJiraIssueKey(viper.GetString(configProject), args[0])
+	server := viper.GetString(configServer)
+	options := tuiView.IssueOption{NumComments: comments, CommentThreads: commentThreads}
+	if !plain && !tui.IsDumbTerminal() && !tui.IsNotTTY() && isatty.IsTerminal(os.Stdin.Fd()) {
+		// HTTP debug dumps write credentials and comment bodies directly to stdout.
+		client := api.DefaultClient(false)
+		cmdutil.ExitIfError(tuiView.RunIssueDetail(client, server, key, options))
+		return
+	}
+
+	client := api.DefaultClient(debug)
 	iss, err := func() (*jira.Issue, error) {
 		s := cmdutil.Info(messageFetchingData)
 		defer s.Stop()
 
-		client := api.DefaultClient(debug)
 		if commentThreads {
 			return api.ProxyGetIssueWithCommentThreads(client, key, issue.NewNumCommentsFilter(comments))
 		}
@@ -137,14 +160,11 @@ func viewPretty(cmd *cobra.Command, args []string) {
 	}()
 	cmdutil.ExitIfError(err)
 
-	plain, err := cmd.Flags().GetBool(flagPlain)
-	cmdutil.ExitIfError(err)
-
 	v := tuiView.Issue{
-		Server:  viper.GetString(configServer),
+		Server:  server,
 		Data:    iss,
 		Display: tuiView.DisplayFormat{Plain: plain},
-		Options: tuiView.IssueOption{NumComments: comments, CommentThreads: commentThreads},
+		Options: options,
 	}
 	cmdutil.ExitIfError(v.Render())
 }

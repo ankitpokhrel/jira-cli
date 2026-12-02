@@ -104,7 +104,7 @@ type Table struct {
 	copyKeyFunc  CopyKeyFunc
 
 	detailViewFunc DetailViewFunc
-	detail         *tableDetail
+	detail         *detailController
 }
 
 // TableOption is a functional option to wrap table properties.
@@ -240,8 +240,15 @@ func (t *Table) Paint(data TableData) error {
 	t.render(data)
 	if t.detailViewFunc != nil {
 		t.screen.EnablePaste(true)
-		restoreCapture := t.captureComposerInterrupts()
+		restoreCapture := captureDetailInterrupts(t.screen, func() *detailController { return t.detail }, nil)
 		defer restoreCapture()
+		defer func() {
+			if t.detail != nil {
+				t.detail.closeCompletions()
+				t.detail.clearHistory()
+				t.detail.active = false
+			}
+		}()
 	}
 	return t.screen.Paint(t.painter)
 }

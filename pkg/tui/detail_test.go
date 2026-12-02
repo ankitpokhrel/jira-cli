@@ -12,29 +12,49 @@ import (
 	"time"
 
 	"github.com/gdamore/tcell/v2"
+	"github.com/rivo/tview"
 )
 
-type detailHarness struct {
+type uiHarness struct {
 	t      *testing.T
-	table  *Table
+	app    *Screen
 	screen tcell.SimulationScreen
 	frames chan struct{}
 	done   chan struct{}
 	err    error
 }
 
-// newDetailHarness runs a real event loop on a simulation screen with bounded startup and cleanup synchronization.
-func newDetailHarness(t *testing.T, opts ...TableOption) *detailHarness {
+type detailHarness struct {
+	*uiHarness
+	table *Table
+}
+
+func newUIHarness(t *testing.T, app *Screen) *uiHarness {
 	t.Helper()
-	h := &detailHarness{t: t, table: NewTable(opts...), screen: tcell.NewSimulationScreen("UTF-8"), frames: make(chan struct{}, 1), done: make(chan struct{})}
-	h.table.screen.SetScreen(h.screen)
+	h := &uiHarness{t: t, app: app, screen: tcell.NewSimulationScreen("UTF-8"), frames: make(chan struct{}, 1), done: make(chan struct{})}
+	app.SetScreen(h.screen)
 	h.screen.SetSize(100, 24)
-	h.table.screen.SetAfterDrawFunc(func(tcell.Screen) {
+	app.SetAfterDrawFunc(func(tcell.Screen) {
 		select {
 		case h.frames <- struct{}{}:
 		default:
 		}
 	})
+	t.Cleanup(func() {
+		app.Stop()
+		await(t, h.done)
+		if h.err != nil {
+			t.Errorf("application: %v", h.err)
+		}
+	})
+	return h
+}
+
+// newDetailHarness runs a real event loop on a simulation screen with bounded startup and cleanup synchronization.
+func newDetailHarness(t *testing.T, opts ...TableOption) *detailHarness {
+	t.Helper()
+	table := NewTable(opts...)
+	h := &detailHarness{uiHarness: newUIHarness(t, table.screen), table: table}
 	data := TableData{{"KEY", "SUMMARY"}}
 	for i := 1; i <= 60; i++ {
 		data = append(data, []string{fmt.Sprintf("TEST-%d", i), strings.Repeat("summary ", 20)})
@@ -44,13 +64,28 @@ func newDetailHarness(t *testing.T, opts ...TableOption) *detailHarness {
 		close(h.done)
 	}()
 	await(t, h.frames)
-	t.Cleanup(func() {
-		h.table.screen.Stop()
-		await(t, h.done)
-		if h.err != nil {
-			t.Errorf("application: %v", h.err)
-		}
-	})
+	return h
+}
+
+type directDetailHarness struct {
+	*uiHarness
+	detail *detailController
+}
+
+// newDirectDetailHarness exercises the standalone lifecycle without constructing a table.
+func newDirectDetailHarness(t *testing.T, view DetailView, setup ...func(*Screen)) *directDetailHarness {
+	t.Helper()
+	app := NewScreen()
+	for _, configure := range setup {
+		configure(app)
+	}
+	h := &directDetailHarness{uiHarness: newUIHarness(t, app)}
+	h.detail = newStandaloneDetail(app, view)
+	go func() {
+		h.err = h.detail.run()
+		close(h.done)
+	}()
+	await(t, h.frames)
 	return h
 }
 
@@ -67,20 +102,31 @@ func await[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
+// awaitDetailWorkers verifies released callbacks return without a live event loop.
+func awaitDetailWorkers(t *testing.T, d *detailController) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		d.workers.Wait()
+		close(done)
+	}()
+	await(t, done)
+}
+
 // ui serializes assertions and mutations with the application event loop to avoid test-induced races.
-func (h *detailHarness) ui(fn func()) {
+func (h *uiHarness) ui(fn func()) {
 	h.t.Helper()
-	h.table.screen.QueueUpdateDraw(fn)
+	h.app.QueueUpdateDraw(fn)
 }
 
 // wait evaluates conditions on the UI goroutine and bounds frame-driven waits for asynchronous transitions.
-func (h *detailHarness) wait(description string, condition func() bool) {
+func (h *uiHarness) wait(description string, condition func() bool) {
 	h.t.Helper()
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	for {
 		var ok bool
-		h.table.screen.QueueUpdate(func() { ok = condition() })
+		h.app.QueueUpdate(func() { ok = condition() })
 		if ok {
 			return
 		}
@@ -92,16 +138,21 @@ func (h *detailHarness) wait(description string, condition func() bool) {
 	}
 }
 
-// events waits for an input-queue barrier so assertions cannot overtake pending keys or paste events.
-func (h *detailHarness) events(events ...tcell.Event) {
+// events waits for an input-queue barrier so assertions cannot overtake pending keys.
+func (h *uiHarness) events(events ...tcell.Event) {
+	h.t.Helper()
+	h.input(func(ev tcell.Event) { h.app.QueueEvent(ev) }, events...)
+}
+
+func (h *uiHarness) input(send func(tcell.Event), events ...tcell.Event) {
 	h.t.Helper()
 	// A sentinel in the same event queue is a barrier, unlike QueueUpdate,
 	// whose updates may be selected before pending key events.
 	barrier := make(chan struct{})
 	var previous func(*tcell.EventKey) *tcell.EventKey
-	h.table.screen.QueueUpdate(func() {
-		previous = h.table.screen.GetInputCapture()
-		h.table.screen.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
+	h.app.QueueUpdate(func() {
+		previous = h.app.GetInputCapture()
+		h.app.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
 			if ev.Key() == tcell.KeyF12 {
 				close(barrier)
 				return nil
@@ -113,9 +164,9 @@ func (h *detailHarness) events(events ...tcell.Event) {
 		})
 	})
 	for _, ev := range events {
-		h.table.screen.QueueEvent(ev)
+		send(ev)
 	}
-	h.table.screen.QueueEvent(tcell.NewEventKey(tcell.KeyF12, 0, tcell.ModNone))
+	send(tcell.NewEventKey(tcell.KeyF12, 0, tcell.ModNone))
 	select {
 	case <-barrier:
 	case <-h.done:
@@ -123,17 +174,17 @@ func (h *detailHarness) events(events ...tcell.Event) {
 	case <-time.After(5 * time.Second):
 		h.t.Fatal("timed out waiting for input barrier")
 	}
-	h.table.screen.QueueUpdate(func() { h.table.screen.SetInputCapture(previous) })
+	h.app.QueueUpdate(func() { h.app.SetInputCapture(previous) })
 }
 
 // key preserves modifier information while waiting for the synthetic keystroke to be handled.
-func (h *detailHarness) key(key tcell.Key, modifiers tcell.ModMask) {
+func (h *uiHarness) key(key tcell.Key, modifiers tcell.ModMask) {
 	h.t.Helper()
 	h.events(tcell.NewEventKey(key, 0, modifiers))
 }
 
 // typeText sends Unicode rune events through normal input capture rather than bypassing shortcut handling.
-func (h *detailHarness) typeText(text string) {
+func (h *uiHarness) typeText(text string) {
 	h.t.Helper()
 	events := make([]tcell.Event, 0, len(text))
 	for _, r := range text {
@@ -142,23 +193,32 @@ func (h *detailHarness) typeText(text string) {
 	h.events(events...)
 }
 
-// paste brackets real key events so multiline and tab input exercises paste handling rather than editor shortcuts.
-func (h *detailHarness) paste(text string) {
+func postScreenEvent(t *testing.T, screen tcell.Screen, event tcell.Event) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := screen.PostEvent(event)
+		if err == nil {
+			return
+		}
+		if !errors.Is(err, tcell.ErrEventQFull) || time.Now().After(deadline) {
+			t.Fatalf("posting screen event: %v", err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// paste uses tcell's raw control-rune decoding and the screen's PollEvent path.
+func (h *uiHarness) paste(text string) {
 	h.t.Helper()
 	events := make([]tcell.Event, 0, len(text)+2)
 	events = append(events, tcell.NewEventPaste(true))
 	for _, r := range text {
-		key := tcell.KeyRune
-		switch r {
-		case '\n':
-			key = tcell.KeyEnter
-		case '\t':
-			key = tcell.KeyTab
-		}
-		events = append(events, tcell.NewEventKey(key, r, tcell.ModNone))
+		events = append(events, tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone))
 	}
 	events = append(events, tcell.NewEventPaste(false))
-	h.events(events...)
+	// The barrier must take the same PollEvent path or it can overtake the paste.
+	h.input(func(ev tcell.Event) { postScreenEvent(h.t, h.screen, ev) }, events...)
 }
 
 // open waits past the initial loading state so detail assertions observe the completed snapshot or error.
@@ -200,6 +260,10 @@ func TestVOpensSelectedIssueWithoutPrompt(t *testing.T) {
 	}
 	h.ui(func() {
 		d := h.table.detail
+		h.table.openDetail()
+		if h.table.detail != d {
+			t.Error("opening details twice replaced an active session")
+		}
 		if d.view.Title != "TEST-35" || d.text.GetTitle() != "TEST-35" || d.text.GetText(false) != "selected body TEST-35" {
 			t.Error("v did not load the selected issue title and body")
 		}
@@ -234,7 +298,7 @@ func TestVOpensSelectedIssueWithoutPrompt(t *testing.T) {
 }
 
 // screenText exposes rendered cells so escaping and clipping checks inspect visible output rather than widget buffers alone.
-func (h *detailHarness) screenText() string {
+func (h *uiHarness) screenText() string {
 	cells, width, _ := h.screen.GetContents()
 	var text strings.Builder
 	for i, cell := range cells {
@@ -685,6 +749,8 @@ func TestDetailLoadErrorRetryAndStaleCompletion(t *testing.T) {
 	h.wait("load error", func() bool { return strings.Contains(h.table.detail.status.GetText(false), "Load failed: offline") })
 	h.key(tcell.KeyF5, tcell.ModNone)
 	old := await(t, requests)
+	var closed *detailController
+	h.ui(func() { closed = h.table.detail })
 	// Closing while a worker is blocked must not block the list or next detail.
 	h.typeText("q")
 	h.key(tcell.KeyDown, tcell.ModNone)
@@ -697,7 +763,7 @@ func TestDetailLoadErrorRetryAndStaleCompletion(t *testing.T) {
 		<-h.frames
 	}
 	old <- detailResult{body: "stale target", targets: []ReplyTarget{{ID: "stale-root"}}}
-	await(t, h.frames)
+	awaitDetailWorkers(t, closed)
 	h.ui(func() {
 		if h.table.detail.text.GetText(false) != "new target" || h.table.detail.view.Title != "TEST-2" {
 			t.Error("late result overwrote reopened detail")
@@ -996,5 +1062,357 @@ func TestTableDetailOptInPreservesLegacyPager(t *testing.T) {
 	case <-legacyCalls:
 		t.Error("opted-in detail invoked legacy pager")
 	default:
+	}
+}
+
+func TestRunDetailDefaultBackground(t *testing.T) {
+	previous := tview.Styles.PrimitiveBackgroundColor
+	t.Cleanup(func() { tview.Styles.PrimitiveBackgroundColor = previous })
+	tview.Styles.PrimitiveBackgroundColor = tcell.ColorBlack
+	d := newStandaloneDetail(NewScreen(), DetailView{})
+	_, page := d.painter.GetFrontPage()
+	for name, box := range map[string]*tview.Box{
+		"pages": d.painter.Box, "detail": page.(*tview.Flex).Box,
+		"text": d.text.Box, "status": d.status.Box,
+	} {
+		if box.GetBackgroundColor() != tcell.ColorDefault {
+			t.Errorf("%s retained a forced background instead of the terminal default", name)
+		}
+	}
+}
+
+func TestRunDetailInitialLoadRetryAndReload(t *testing.T) {
+	requests := make(chan chan detailResult, 4)
+	h := newDirectDetailHarness(t, DetailView{
+		Title: "DIRECT-1",
+		Load: func() (DetailContent, error) {
+			result := make(chan detailResult, 1)
+			requests <- result
+			r := <-result
+			return DetailContent{Text: r.body, ReplyTargets: r.targets}, r.err
+		},
+	})
+	initial := await(t, requests)
+	h.ui(func() {
+		if !h.detail.text.HasFocus() || h.detail.painter.GetPageCount() != 1 || h.detail.text.GetTitle() != "DIRECT-1" {
+			t.Error("standalone did not start directly in the focused detail page")
+		}
+	})
+	initial <- detailResult{err: errors.New("offline")}
+	h.wait("initial error", func() bool { return strings.Contains(h.detail.status.GetText(false), "Load failed: offline") })
+	h.key(tcell.KeyCtrlR, tcell.ModNone)
+	await(t, requests) <- detailResult{body: "retried", targets: []ReplyTarget{{ID: "root"}}}
+	h.wait("retry loaded", func() bool { return h.detail.text.GetText(false) == "retried" })
+	h.key(tcell.KeyF5, tcell.ModNone)
+	old := await(t, requests)
+	h.key(tcell.KeyCtrlR, tcell.ModNone)
+	latest := await(t, requests)
+	latest <- detailResult{body: "latest", targets: []ReplyTarget{{ID: "latest-root"}}}
+	h.wait("latest reload", func() bool { return h.detail.text.GetText(false) == "latest" })
+	for len(h.frames) > 0 {
+		<-h.frames
+	}
+	old <- detailResult{err: errors.New("stale failure")}
+	await(t, h.frames)
+	h.ui(func() {
+		if h.detail.text.GetText(false) != "latest" || len(h.detail.replyTargets) != 1 || h.detail.replyTargets[0].ID != "latest-root" {
+			t.Error("stale reload changed the latest snapshot")
+		}
+		if !strings.HasSuffix(h.detail.status.GetText(false), "Esc: back · q: exit") {
+			t.Error("standalone footer does not describe exit")
+		}
+	})
+	select {
+	case <-requests:
+		t.Error("standalone unexpectedly loaded more than once at startup")
+	default:
+	}
+}
+
+func TestRunDetailExit(t *testing.T) {
+	for _, key := range []tcell.Key{tcell.KeyRune, tcell.KeyEsc, tcell.KeyCtrlC} {
+		t.Run(tcell.NewEventKey(key, 'q', tcell.ModNone).Name(), func(t *testing.T) {
+			h := newDirectDetailHarness(t, DetailView{Load: func() (DetailContent, error) { return DetailContent{Text: "ready"}, nil }})
+			h.wait("initial load", func() bool { return h.detail.text.GetText(false) == "ready" })
+			h.app.QueueEvent(tcell.NewEventKey(key, 'q', tcell.ModNone))
+			await(t, h.done)
+			if h.detail.active || h.app.GetInputCapture() != nil {
+				t.Error("exit did not invalidate session and restore capture")
+			}
+		})
+	}
+}
+
+func TestRunDetailDraftProtection(t *testing.T) {
+	for _, cancel := range []tcell.Key{tcell.KeyEsc, tcell.KeyCtrlC} {
+		t.Run(tcell.KeyNames[cancel], func(t *testing.T) {
+			requests := make(chan commentRequest, 2)
+			h := newDirectDetailHarness(t, DetailView{
+				Load: func() (DetailContent, error) { return DetailContent{Text: "ready"}, nil }, SubmitComment: commentCallback(requests),
+			})
+			h.wait("initial load", func() bool { return h.detail.text.GetText(false) == "ready" })
+			h.typeText("c")
+			h.key(cancel, tcell.ModNone)
+			h.ui(func() {
+				if h.detail.composer != nil || !h.detail.text.HasFocus() || !h.detail.active {
+					t.Error("empty cancellation exited instead of returning to detail")
+				}
+			})
+			h.typeText("c")
+			h.typeText("qcr/")
+			h.paste("\nq\tend")
+			want := "qcr/\nq\tend"
+			h.key(cancel, tcell.ModNone)
+			h.ui(func() {
+				if !h.detail.painter.HasPage("discard") || h.detail.composer.draft.GetText() != want {
+					t.Error("dirty draft was not protected or shortcuts/paste changed its text")
+				}
+			})
+			h.key(tcell.KeyTab, tcell.ModNone)
+			h.key(tcell.KeyCtrlC, tcell.ModNone)
+			h.ui(func() {
+				if !h.detail.painter.HasPage("discard") || h.detail.composer.draft.GetText() != want {
+					t.Error("CtrlC bypassed discard confirmation")
+				}
+			})
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.key(tcell.KeyCtrlS, tcell.ModNone)
+			request := await(t, requests)
+			if request.body != want {
+				t.Errorf("submitted %q, want literal draft %q", request.body, want)
+			}
+			h.typeText("qcr/")
+			h.paste("changed")
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.key(tcell.KeyCtrlC, tcell.ModNone)
+			h.key(tcell.KeyF5, tcell.ModNone)
+			h.ui(func() {
+				h.detail.close()
+				if !h.detail.active || !h.detail.composer.posting || h.detail.composer.draft.GetText() != want || h.detail.painter.HasPage("discard") {
+					t.Error("pending post allowed exit, editing, or cancellation")
+				}
+			})
+			request.result <- nil
+			h.wait("confirmed post reloaded", func() bool {
+				return h.detail.composer == nil && h.detail.status.GetText(false) == "Comment posted. "+h.detail.keys
+			})
+			select {
+			case <-requests:
+				t.Error("pending post was submitted twice")
+			default:
+			}
+		})
+	}
+}
+
+func TestRunDetailNavigationCallbackBinding(t *testing.T) {
+	actions := make(chan ticketAction, 10)
+	h := newDirectDetailHarness(t, navigationView("FIRST", actions))
+	h.wait("initial load", func() bool { return len(h.detail.replyTargets) == 1 })
+	h.typeText("/")
+	h.typeText("qcr/")
+	h.key(tcell.KeyCtrlC, tcell.ModNone)
+	h.typeText("r")
+	h.key(tcell.KeyCtrlC, tcell.ModNone)
+	h.ui(func() {
+		if h.detail.prompt != nil || h.detail.picker != nil || !h.detail.text.HasFocus() {
+			t.Error("CtrlC did not cancel standalone prompt and picker")
+		}
+	})
+	for _, tickets := range [][2]string{{"FIRST", "SECOND"}, {"SECOND", "THIRD"}} {
+		current, next := tickets[0], tickets[1]
+		h.ui(func() {
+			d := h.detail
+			if d.view.Title != current || d.text.GetTitle() != current || d.text.GetText(false) != navigationContent(current).Text || len(d.replyTargets) != 1 || d.replyTargets[0].ID != current+"-root" {
+				t.Error("standalone navigation mixed descriptor, content, or reply snapshot")
+			}
+		})
+		h.typeText("c")
+		h.typeText("comment")
+		h.key(tcell.KeyCtrlS, tcell.ModNone)
+		expectTicketAction(t, actions, ticketAction{kind: "comment", ticket: current, body: "comment"})
+		h.wait("comment reloaded", func() bool {
+			return h.detail.composer == nil && h.detail.status.GetText(false) == "Comment posted. "+h.detail.keys
+		})
+		h.typeText("r")
+		h.key(tcell.KeyEnter, tcell.ModNone)
+		h.typeText("reply")
+		h.key(tcell.KeyCtrlS, tcell.ModNone)
+		expectTicketAction(t, actions, ticketAction{kind: "reply", ticket: current, target: current + "-root", body: "reply"})
+		h.wait("reply reloaded", func() bool {
+			return h.detail.composer == nil && h.detail.status.GetText(false) == "Reply posted. "+h.detail.keys
+		})
+		h.typeText("/")
+		h.typeText(next)
+		h.key(tcell.KeyEnter, tcell.ModNone)
+		expectTicketAction(t, actions, ticketAction{kind: "open", ticket: current, target: next})
+		h.wait("navigation committed", func() bool { return h.detail.prompt == nil && h.detail.view.Title == next })
+		h.ui(func() {
+			if h.detail.posted != "" || h.detail.status.GetText(false) != h.detail.keys || !h.detail.text.HasFocus() {
+				t.Error("navigation retained posted state or lost focus/footer")
+			}
+		})
+	}
+}
+
+func TestRunDetailStopBeforeCompletion(t *testing.T) {
+	for _, worker := range []string{"load", "navigation"} {
+		for _, key := range []tcell.Key{tcell.KeyRune, tcell.KeyEsc, tcell.KeyCtrlC} {
+			t.Run(worker+"/"+tcell.NewEventKey(key, 'q', tcell.ModNone).Name(), func(t *testing.T) {
+				started := make(chan struct{})
+				result := make(chan detailResult, 1)
+				load := func() (DetailContent, error) {
+					close(started)
+					r := <-result
+					return DetailContent{Text: r.body, ReplyTargets: r.targets}, r.err
+				}
+				view := DetailView{Title: "OPEN", Load: func() (DetailContent, error) { return DetailContent{Text: "ready"}, nil }}
+				if worker == "load" {
+					view.Load = load
+				} else {
+					view.OpenTicket = func(string) (DetailView, error) { return DetailView{Title: "LATE", Load: load}, nil }
+				}
+				h := newDirectDetailHarness(t, view)
+				if worker == "navigation" {
+					h.wait("initial load", func() bool { return h.detail.text.GetText(false) == "ready" })
+					h.typeText("/LATE")
+					h.key(tcell.KeyEnter, tcell.ModNone)
+				}
+				await(t, started)
+				if worker == "navigation" {
+					h.key(tcell.KeyEsc, tcell.ModNone)
+				}
+				h.app.QueueEvent(tcell.NewEventKey(key, 'q', tcell.ModNone))
+				await(t, h.done)
+				d := h.detail
+				text, status := d.text.GetText(false), d.status.GetText(false)
+				result <- detailResult{body: "late", targets: []ReplyTarget{{ID: "late-root"}}}
+				awaitDetailWorkers(t, d)
+				if d.active || d.view.Title != "OPEN" || d.text.GetText(false) != text || d.status.GetText(false) != status || len(d.replyTargets) != 0 || d.prompt != nil || d.painter.GetPageCount() != 0 {
+					t.Error("completion mutated or reopened a stopped standalone session")
+				}
+			})
+		}
+	}
+}
+
+func TestRunDetailShutdownDrainsCompletions(t *testing.T) {
+	h := newDirectDetailHarness(t, DetailView{})
+	h.ui(func() {
+		// Hold one admitted completion while close disables new dispatch.
+		h.detail.queuedCompletions.Add(1)
+	})
+	var released atomic.Bool
+	release := func() {
+		if released.CompareAndSwap(false, true) {
+			h.detail.queuedCompletions.Done()
+		}
+	}
+	t.Cleanup(release)
+	h.typeText("q")
+	h.key(tcell.KeyCtrlC, tcell.ModNone)
+	h.ui(func() {
+		if h.detail.active {
+			t.Error("shutdown did not invalidate the detail session")
+		}
+	})
+	select {
+	case <-h.done:
+		t.Fatal("host stopped before admitted completions drained")
+	default:
+	}
+	release()
+	await(t, h.done)
+	awaitDetailWorkers(t, h.detail)
+}
+
+func TestRunDetailCtrlCCaptureCanPreventExit(t *testing.T) {
+	for _, mode := range []string{"consume", "replace"} {
+		t.Run(mode, func(t *testing.T) {
+			var prevent atomic.Bool
+			prevent.Store(true)
+			h := newDirectDetailHarness(t, DetailView{}, func(screen *Screen) {
+				screen.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
+					if ev.Key() == tcell.KeyCtrlC && prevent.Load() {
+						if mode == "consume" {
+							return nil
+						}
+						return tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)
+					}
+					return ev
+				})
+			})
+			h.key(tcell.KeyCtrlC, tcell.ModNone)
+			h.ui(func() {
+				if !h.detail.active {
+					t.Error("standalone exit bypassed the previous capture")
+				}
+			})
+			prevent.Store(false)
+			h.app.QueueEvent(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone))
+			await(t, h.done)
+			awaitDetailWorkers(t, h.detail)
+		})
+	}
+}
+
+func TestRunDetailCaptureRestoration(t *testing.T) {
+	var interrupts atomic.Int32
+	prior := func(ev *tcell.EventKey) *tcell.EventKey {
+		if ev.Key() == tcell.KeyCtrlC {
+			interrupts.Add(1)
+		}
+		if ev.Key() == tcell.KeyRune && ev.Rune() == 'x' {
+			return tcell.NewEventKey(tcell.KeyRune, 'X', tcell.ModNone)
+		}
+		if ev.Key() == tcell.KeyF6 {
+			return nil
+		}
+		return ev
+	}
+	h := newDirectDetailHarness(t, DetailView{SubmitComment: func(string) error { return nil }}, func(screen *Screen) { screen.SetInputCapture(prior) })
+	h.typeText("cx")
+	h.key(tcell.KeyF6, tcell.ModNone)
+	h.key(tcell.KeyCtrlC, tcell.ModNone)
+	h.key(tcell.KeyEnter, tcell.ModNone)
+	h.ui(func() {
+		if h.detail.composer.draft.GetText() != "X" || interrupts.Load() != 0 {
+			t.Error("prior capture was lost or received a protected interrupt")
+		}
+	})
+	h.key(tcell.KeyEsc, tcell.ModNone)
+	h.key(tcell.KeyTab, tcell.ModNone)
+	h.key(tcell.KeyEnter, tcell.ModNone)
+	h.app.QueueEvent(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone))
+	await(t, h.done)
+	restored := h.app.GetInputCapture()
+	if interrupts.Load() != 1 || restored == nil || restored(tcell.NewEventKey(tcell.KeyF6, 0, tcell.ModNone)) != nil {
+		t.Error("standalone did not delegate unprotected CtrlC and restore prior capture")
+	}
+}
+
+func TestRunDetailFailureRestoresCapture(t *testing.T) {
+	t.Setenv("TERM", "jira-cli-test-unknown-terminal")
+	app := NewScreen()
+	app.SetInputCapture(func(*tcell.EventKey) *tcell.EventKey { return nil })
+	app.SetBeforeDrawFunc(func(tcell.Screen) bool { return true })
+	d := newDetailController(app, tview.NewPages(), DetailView{Load: func() (DetailContent, error) {
+		t.Error("loader ran before the event loop was ready")
+		return DetailContent{}, nil
+	}}, app.Stop)
+	if err := d.run(); err == nil {
+		t.Fatal("expected terminal initialization failure")
+	}
+	d.startWorker(func() {
+		d.queueCompletion(func() { t.Error("completion ran after initialization failure") })
+	})
+	awaitDetailWorkers(t, d)
+	restored := app.GetInputCapture()
+	before := app.GetBeforeDrawFunc()
+	if d.active || restored == nil || restored(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone)) != nil || before == nil || !before(nil) {
+		t.Error("Run failure did not restore capture/draw callback and invalidate session")
+	}
+	if err := RunDetail(DetailView{}); err == nil {
+		t.Error("RunDetail did not return terminal initialization failure")
 	}
 }

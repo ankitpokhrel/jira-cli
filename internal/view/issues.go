@@ -1,7 +1,6 @@
 package view
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/ankitpokhrel/jira-cli/api"
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
-	"github.com/ankitpokhrel/jira-cli/pkg/jira/filter/issue"
 	"github.com/ankitpokhrel/jira-cli/pkg/tui"
 )
 
@@ -122,61 +120,10 @@ func (l *IssueList) Render() error {
 	return view.Paint(data)
 }
 
-// detailView captures one issue key for loading and writes, independent of later
-// list selections. Resolving another descriptor performs no I/O or active-view mutation.
+// detailView captures the list's current display options without retaining mutable list state in workers.
 func (l *IssueList) detailView(client *jira.Client, key string, newRenderer mdRendererFactory) tui.DetailView {
-	detail := tui.DetailView{
-		Title: key,
-		OpenTicket: func(input string) (tui.DetailView, error) {
-			nextKey, err := normalizeNavigationKey(input, key)
-			if err != nil {
-				return tui.DetailView{}, err
-			}
-			return l.detailView(client, nextKey, newRenderer), nil
-		},
-		Load: func() (tui.DetailContent, error) {
-			options := IssueOption{NumComments: l.Display.Comments, CommentThreads: l.Display.CommentThreads}
-			// Reloads can overlap; each worker needs its own stateful renderer.
-			renderer, err := newRenderer()
-			if err != nil {
-				return tui.DetailContent{}, fmt.Errorf("initialize issue renderer: %w", err)
-			}
-			getIssue := api.ProxyGetIssue
-			if options.CommentThreads {
-				getIssue = api.ProxyGetIssueWithCommentThreads
-			}
-			iss, err := getIssue(client, key, issue.NewNumCommentsFilter(options.NumComments))
-			if err != nil {
-				return tui.DetailContent{}, fmt.Errorf("load issue %s: %w", key, err)
-			}
-			detail := Issue{
-				Server:  l.Server,
-				Data:    iss,
-				Options: options,
-			}
-			out, err := detail.RenderedOut(renderer)
-			if err != nil {
-				return tui.DetailContent{}, fmt.Errorf("render issue %s: %w", key, err)
-			}
-			targets, unavailable := detail.replyTargets()
-			return tui.DetailContent{Text: out, ReplyTargets: targets, ReplyUnavailable: unavailable}, nil
-		},
-		SubmitComment: func(body string) error {
-			if err := client.AddIssueComment(key, body, false); err != nil {
-				return fmt.Errorf("add comment to %s: %w", key, err)
-			}
-			return nil
-		},
-	}
-	if l.Display.CommentThreads && l.Display.Comments > 0 {
-		detail.SubmitReply = func(rootID, body string) error {
-			if err := client.ReplyToIssueThread(context.Background(), key, rootID, body); err != nil {
-				return fmt.Errorf("reply to native thread on %s: %w", key, err)
-			}
-			return nil
-		}
-	}
-	return detail
+	options := IssueOption{NumComments: l.Display.Comments, CommentThreads: l.Display.CommentThreads}
+	return issueDetailView(client, l.Server, key, options, newRenderer)
 }
 
 // renderPlain renders the issue in plain view.

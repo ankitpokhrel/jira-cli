@@ -1,6 +1,7 @@
 package view
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,9 +11,11 @@ import (
 	"github.com/charmbracelet/glamour"
 	"github.com/fatih/color"
 
+	"github.com/ankitpokhrel/jira-cli/api"
 	"github.com/ankitpokhrel/jira-cli/internal/cmdutil"
 	"github.com/ankitpokhrel/jira-cli/pkg/adf"
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
+	"github.com/ankitpokhrel/jira-cli/pkg/jira/filter/issue"
 	"github.com/ankitpokhrel/jira-cli/pkg/md"
 	"github.com/ankitpokhrel/jira-cli/pkg/tui"
 )
@@ -61,6 +64,64 @@ type Issue struct {
 	Data    *jira.Issue
 	Display DisplayFormat
 	Options IssueOption
+}
+
+// RunIssueDetail opens a standalone issue screen with the same actions as list details.
+// Resolve the terminal theme before tcell starts consuming terminal input.
+func RunIssueDetail(client *jira.Client, server, key string, options IssueOption) error {
+	return tui.RunDetail(issueDetailView(client, server, key, options, newMDRendererFactory()))
+}
+
+// issueDetailView captures a ticket and its display policy for every load and write,
+// including navigation beyond the list or project that originally opened it.
+func issueDetailView(client *jira.Client, server, key string, options IssueOption, newRenderer mdRendererFactory) tui.DetailView {
+	detail := tui.DetailView{
+		Title: key,
+		OpenTicket: func(input string) (tui.DetailView, error) {
+			nextKey, err := normalizeNavigationKey(input, key)
+			if err != nil {
+				return tui.DetailView{}, err
+			}
+			return issueDetailView(client, server, nextKey, options, newRenderer), nil
+		},
+		Load: func() (tui.DetailContent, error) {
+			// Reloads can overlap; each worker needs its own stateful renderer.
+			renderer, err := newRenderer()
+			if err != nil {
+				return tui.DetailContent{}, fmt.Errorf("initialize issue renderer: %w", err)
+			}
+			getIssue := api.ProxyGetIssue
+			if options.CommentThreads {
+				getIssue = api.ProxyGetIssueWithCommentThreads
+			}
+			iss, err := getIssue(client, key, issue.NewNumCommentsFilter(options.NumComments))
+			if err != nil {
+				return tui.DetailContent{}, fmt.Errorf("load issue %s: %w", key, err)
+			}
+			detail := Issue{Server: server, Data: iss, Options: options}
+			out, err := detail.RenderedOut(renderer)
+			if err != nil {
+				return tui.DetailContent{}, fmt.Errorf("render issue %s: %w", key, err)
+			}
+			targets, unavailable := detail.replyTargets()
+			return tui.DetailContent{Text: out, ReplyTargets: targets, ReplyUnavailable: unavailable}, nil
+		},
+		SubmitComment: func(body string) error {
+			if err := client.AddIssueComment(key, body, false); err != nil {
+				return fmt.Errorf("add comment to %s: %w", key, err)
+			}
+			return nil
+		},
+	}
+	if options.CommentThreads && options.NumComments > 0 {
+		detail.SubmitReply = func(rootID, body string) error {
+			if err := client.ReplyToIssueThread(context.Background(), key, rootID, body); err != nil {
+				return fmt.Errorf("reply to native thread on %s: %w", key, err)
+			}
+			return nil
+		}
+	}
+	return detail
 }
 
 // Render renders the view.

@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -533,7 +534,9 @@ func TestTicketReloadOrCloseInvalidatesPendingNavigation(t *testing.T) {
 			h.typeText("NEXT")
 			h.key(tcell.KeyEnter, tcell.ModNone)
 			await(t, started)
+			var session *detailController
 			h.ui(func() {
+				session = h.table.detail
 				if operation == "reload" {
 					h.table.detail.load()
 				} else {
@@ -550,7 +553,7 @@ func TestTicketReloadOrCloseInvalidatesPendingNavigation(t *testing.T) {
 			}
 			drainTicketFrames(h)
 			result <- navigationContent("LATE")
-			await(t, h.frames)
+			awaitDetailWorkers(t, session)
 			assertTicket(t, h, "OLD", "")
 			assertPromptClosed(t, h)
 		})
@@ -665,5 +668,508 @@ func TestTicketPromptCtrlCPreservesPriorCaptureAndNormalExit(t *testing.T) {
 	await(t, h.done)
 	if interrupts.Load() != 1 {
 		t.Error("normal CtrlC was not restored outside the prompt")
+	}
+}
+
+// newHistoryHarness keeps the same session accessible after either host closes it.
+func newHistoryHarness(t *testing.T, host string, view DetailView) (*uiHarness, *detailController, *Table) {
+	t.Helper()
+	if host == "standalone" {
+		h := newDirectDetailHarness(t, view)
+		h.wait("root loaded", func() bool { return h.detail.status.GetText(false) != "" && h.detail.settled == nil })
+		return h.uiHarness, h.detail, nil
+	}
+	h := newDetailHarness(t, detailOption(view))
+	h.open()
+	var d *detailController
+	h.ui(func() { d = h.table.detail })
+	return h.uiHarness, d, h.table
+}
+
+func historyContent(ticket string) DetailContent {
+	content := navigationContent(ticket)
+	content.Text = "\x1b[31m[red]" + ticket + "\x1b[0m\n" + strings.Repeat("wide ", 50) + "\n" + content.Text
+	if ticket == "ONE" {
+		content.ReplyUnavailable = "Threads unavailable on ONE"
+	}
+	return content
+}
+
+// historyView makes loads observable and resolves numeric input relative to its captured ticket.
+func historyView(ticket string, actions chan<- ticketAction) DetailView {
+	view := navigationView(ticket, actions)
+	view.Load = func() (DetailContent, error) {
+		actions <- ticketAction{kind: "load", ticket: ticket}
+		return historyContent(ticket), nil
+	}
+	view.OpenTicket = func(input string) (DetailView, error) {
+		actions <- ticketAction{kind: "open", ticket: ticket, target: input}
+		if input == "7" {
+			input = ticket + "-7"
+		}
+		return historyView(input, actions), nil
+	}
+	return view
+}
+
+func navigateHistory(h *uiHarness, d *detailController, input, title string) {
+	h.t.Helper()
+	h.typeText("/" + input)
+	h.key(tcell.KeyEnter, tcell.ModNone)
+	h.wait("history navigation", func() bool { return d.prompt == nil && d.view.Title == title })
+}
+
+func assertHistorySnapshot(t *testing.T, h *uiHarness, d *detailController, want detailSnapshot, depth int) {
+	t.Helper()
+	h.ui(func() {
+		row, col := d.text.GetScrollOffset()
+		if !d.active || d.view.Title != want.view.Title || d.text.GetTitle() != tview.Escape(want.view.Title) || d.text.GetText(false) != want.text {
+			t.Errorf("restored descriptor/title/rendered text differs for %q", want.view.Title)
+		}
+		if !reflect.DeepEqual(d.replyTargets, want.replyTargets) || d.replyUnavailable != want.replyUnavailable || d.posted != want.posted || d.status.GetText(false) != want.status {
+			t.Errorf("restored reply metadata/status/notice differs for %q", want.view.Title)
+		}
+		if row != want.row || col != want.col || !d.text.HasFocus() || len(d.history) != depth || d.settled != nil {
+			t.Errorf("restored scroll (%d,%d), focus, history, or loading state differs for %q", row, col, want.view.Title)
+		}
+	})
+}
+
+func assertHistoryReleased(t *testing.T, d *detailController, backing []detailSnapshot) {
+	t.Helper()
+	if d.history != nil || d.settled != nil {
+		t.Error("session retained history or a settled-read snapshot")
+	}
+	for _, snapshot := range backing {
+		if !reflect.ValueOf(snapshot).IsZero() {
+			t.Error("history backing storage retained a popped descriptor or metadata")
+		}
+	}
+}
+
+func TestDetailHistoryEscRestoresSnapshots(t *testing.T) {
+	for _, host := range []string{"list", "standalone"} {
+		t.Run(host, func(t *testing.T) {
+			actions := make(chan ticketAction, 32)
+			h, d, table := newHistoryHarness(t, host, historyView("ROOT", actions))
+			expectTicketAction(t, actions, ticketAction{kind: "load", ticket: "ROOT"})
+			var listRow, listCol, listTop, listLeft int
+			if table != nil {
+				h.ui(func() { table.view.Select(35, 0).SetOffset(30, 1) })
+				h.ui(func() {
+					listRow, listCol = table.view.GetSelection()
+					listTop, listLeft = table.view.GetOffset()
+				})
+			}
+			var saved []detailSnapshot
+			var oldTargets []ReplyTarget
+			for i, ticket := range []string{"ROOT", "ONE", "TWO", "THREE"} {
+				posted := []string{"Comment", "", "Reply", ""}[i]
+				status := d.keys
+				if posted != "" {
+					status = posted + " posted. " + status
+				}
+				h.ui(func() {
+					d.text.SetWrap(false).ScrollTo(i+1, i+2)
+					d.posted = posted
+					d.status.SetText(status)
+				})
+				h.ui(func() {
+					content := historyContent(ticket)
+					targets, unavailable := replySnapshot(content)
+					row, col := d.text.GetScrollOffset()
+					saved = append(saved, detailSnapshot{
+						view: DetailView{Title: ticket}, text: tview.TranslateANSI(tview.Escape(content.Text)),
+						replyTargets: targets, replyUnavailable: unavailable, posted: posted, status: status, row: row, col: col,
+					})
+					if i == 0 {
+						oldTargets = d.replyTargets
+					}
+				})
+				if i < 3 {
+					next := []string{"ONE", "TWO", "THREE"}[i]
+					navigateHistory(h, d, next, next)
+					expectTicketAction(t, actions, ticketAction{kind: "open", ticket: ticket, target: next})
+					expectTicketAction(t, actions, ticketAction{kind: "load", ticket: next})
+				}
+			}
+			var backing []detailSnapshot
+			h.ui(func() {
+				backing = d.history
+				oldTargets[0].ID = "mutated detached metadata"
+			})
+			for i := 2; i >= 0; i-- {
+				h.key(tcell.KeyEsc, tcell.ModNone)
+				assertHistorySnapshot(t, h, d, saved[i], i)
+				h.ui(func() {
+					if !reflect.ValueOf(backing[i]).IsZero() {
+						t.Error("pop did not zero its history frame")
+					}
+				})
+			}
+			select {
+			case action := <-actions:
+				t.Errorf("Esc unexpectedly made a network callback: %+v", action)
+			default:
+			}
+			if table == nil {
+				h.app.QueueEvent(tcell.NewEventKey(tcell.KeyEsc, 0, tcell.ModNone))
+				await(t, h.done)
+				assertHistoryReleased(t, d, backing)
+				return
+			}
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.ui(func() {
+				row, col := table.view.GetSelection()
+				top, left := table.view.GetOffset()
+				if table.detail != nil || !table.view.HasFocus() || row != listRow || col != listCol || top != listTop || left != listLeft {
+					t.Error("root Esc changed the original list context")
+				}
+				assertHistoryReleased(t, d, backing)
+			})
+			h.typeText("v")
+			expectTicketAction(t, actions, ticketAction{kind: "load", ticket: "ROOT"})
+			h.wait("reopened root", func() bool { return table.detail != nil && table.detail.settled == nil })
+			h.ui(func() {
+				if table.detail == d || len(table.detail.history) != 0 {
+					t.Error("reopened detail inherited navigation history")
+				}
+			})
+		})
+	}
+}
+
+func TestDetailHistoryDoesNotPushFailedCancelledOrReload(t *testing.T) {
+	for _, host := range []string{"list", "standalone"} {
+		t.Run(host, func(t *testing.T) {
+			actions := make(chan ticketAction, 32)
+			started := make(chan struct{})
+			result := make(chan detailResult, 1)
+			view := navigationView("ROOT", actions)
+			view.OpenTicket = func(input string) (DetailView, error) {
+				if input == "resolve" {
+					return DetailView{}, errors.New("cannot resolve")
+				}
+				next := navigationView(input, actions)
+				if input == "render" {
+					next.Load = func() (DetailContent, error) { return DetailContent{}, errors.New("cannot render") }
+				}
+				if input == "cancel" {
+					next.Load = func() (DetailContent, error) {
+						close(started)
+						r := <-result
+						return DetailContent{Text: r.body}, r.err
+					}
+				}
+				return next, nil
+			}
+			h, d, _ := newHistoryHarness(t, host, view)
+			for _, input := range []string{"resolve", "render"} {
+				h.typeText("/" + input)
+				h.key(tcell.KeyEnter, tcell.ModNone)
+				h.wait("failed history navigation", func() bool { return d.prompt != nil && !d.prompt.pending })
+				h.key(tcell.KeyEsc, tcell.ModNone)
+				h.ui(func() {
+					if d.view.Title != "ROOT" || len(d.history) != 0 {
+						t.Error("failed navigation pushed or changed the current ticket")
+					}
+				})
+			}
+			h.typeText("/cancel")
+			h.key(tcell.KeyEnter, tcell.ModNone)
+			await(t, started)
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			result <- detailResult{body: "cancelled"}
+			awaitDetailWorkers(t, d)
+			for _, key := range []tcell.Key{tcell.KeyCtrlR, tcell.KeyF5} {
+				h.key(key, tcell.ModNone)
+				h.wait("reload settled", func() bool { return d.settled == nil })
+			}
+			h.ui(func() {
+				if len(d.history) != 0 || d.view.Title != "ROOT" {
+					t.Error("cancelled navigation or reload pushed history")
+				}
+			})
+			navigateHistory(h, d, "FIRST", "FIRST")
+			h.key(tcell.KeyF5, tcell.ModNone)
+			h.wait("navigated ticket reloaded", func() bool { return d.settled == nil })
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			navigateHistory(h, d, "NEXT", "NEXT")
+			h.ui(func() {
+				if len(d.history) != 1 || d.history[0].view.Title != "ROOT" {
+					t.Error("reload pushed history or a popped ticket became forward history")
+				}
+			})
+		})
+	}
+}
+
+func TestDetailHistoryBackInvalidatesReload(t *testing.T) {
+	for _, host := range []string{"list", "standalone"} {
+		t.Run(host, func(t *testing.T) {
+			actions := make(chan ticketAction, 32)
+			started := make(chan struct{})
+			result := make(chan detailResult, 1)
+			var calls atomic.Int32
+			view := navigationView("ROOT", actions)
+			view.OpenTicket = func(string) (DetailView, error) {
+				next := navigationView("FIRST", actions)
+				next.Load = func() (DetailContent, error) {
+					if calls.Add(1) == 1 {
+						return navigationContent("FIRST"), nil
+					}
+					close(started)
+					r := <-result
+					return DetailContent{Text: r.body, ReplyTargets: r.targets}, r.err
+				}
+				return next, nil
+			}
+			h, d, _ := newHistoryHarness(t, host, view)
+			var root detailSnapshot
+			h.ui(func() { root = d.captureSnapshot() })
+			navigateHistory(h, d, "FIRST", "FIRST")
+			h.key(tcell.KeyCtrlR, tcell.ModNone)
+			await(t, started)
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			assertHistorySnapshot(t, h, d, root, 0)
+			result <- detailResult{body: "stale FIRST", targets: []ReplyTarget{{ID: "stale-root"}}}
+			awaitDetailWorkers(t, d)
+			assertHistorySnapshot(t, h, d, root, 0)
+		})
+	}
+}
+
+func TestDetailHistoryRestoresSettledRead(t *testing.T) {
+	for _, host := range []string{"list", "standalone"} {
+		for _, state := range []string{"initial", "reload", "post reload"} {
+			t.Run(host+"/"+state, func(t *testing.T) {
+				actions := make(chan ticketAction, 32)
+				requests := make(chan chan detailResult, 3)
+				view := historyView("ROOT", actions)
+				view.Load = func() (DetailContent, error) {
+					result := make(chan detailResult, 1)
+					requests <- result
+					r := <-result
+					return DetailContent{Text: r.body, ReplyTargets: r.targets}, r.err
+				}
+				var h *uiHarness
+				var d *detailController
+				if host == "standalone" {
+					direct := newDirectDetailHarness(t, view)
+					h, d = direct.uiHarness, direct.detail
+				} else {
+					list := newDetailHarness(t, detailOption(view))
+					list.typeText("v")
+					h = list.uiHarness
+					h.ui(func() { d = list.table.detail })
+				}
+				held := await(t, requests)
+				if state != "initial" {
+					content := navigationContent("ROOT")
+					held <- detailResult{body: content.Text, targets: content.ReplyTargets}
+					h.wait("root read settled", func() bool { return d.settled == nil })
+					if state == "post reload" {
+						h.typeText("cposted")
+						h.key(tcell.KeyCtrlS, tcell.ModNone)
+					} else {
+						h.key(tcell.KeyCtrlR, tcell.ModNone)
+					}
+					held = await(t, requests)
+				}
+				navigateHistory(h, d, "NEXT", "NEXT")
+				h.key(tcell.KeyEsc, tcell.ModNone)
+				var restored detailSnapshot
+				h.ui(func() {
+					if d.settled != nil || strings.Contains(d.status.GetText(false), "Loading...") {
+						t.Error("back restored an abandoned read as permanently loading")
+					}
+					if state == "initial" {
+						if !strings.Contains(d.status.GetText(false), "retry loading") || len(d.replyTargets) != 0 || d.replyUnavailable == "" {
+							t.Error("unloaded history frame lacks retry guidance or reply gating")
+						}
+					} else if d.text.GetText(false) != navigationContent("ROOT").Text || len(d.replyTargets) != 1 || d.replyTargets[0].ID != "ROOT-root" {
+						t.Error("back did not preserve the usable pre-reload snapshot")
+					}
+					if state == "post reload" && (d.posted != "Comment" || !strings.Contains(d.status.GetText(false), "Comment posted.")) {
+						t.Error("back lost a confirmed post notice during its reload")
+					}
+					restored = d.captureSnapshot()
+				})
+				held <- detailResult{err: errors.New("stale read error")}
+				awaitDetailWorkers(t, d)
+				assertHistorySnapshot(t, h, d, restored, 0)
+				h.key(tcell.KeyF5, tcell.ModNone)
+				await(t, requests) <- detailResult{body: "fresh root"}
+				h.wait("restored root retry", func() bool { return d.settled == nil && d.text.GetText(false) == "fresh root" })
+				h.ui(func() {
+					if len(d.history) != 0 {
+						t.Error("retry pushed history")
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestDetailHistoryChildEscDoesNotPop(t *testing.T) {
+	for _, host := range []string{"list", "standalone"} {
+		t.Run(host, func(t *testing.T) {
+			actions := make(chan ticketAction, 32)
+			requests := make(chan commentRequest, 1)
+			view := navigationView("ROOT", actions)
+			view.OpenTicket = func(string) (DetailView, error) {
+				next := navigationView("FIRST", actions)
+				next.SubmitComment = commentCallback(requests)
+				return next, nil
+			}
+			h, d, _ := newHistoryHarness(t, host, view)
+			navigateHistory(h, d, "FIRST", "FIRST")
+			for _, shortcut := range []string{"/", "r", "c"} {
+				h.typeText(shortcut)
+				h.key(tcell.KeyEsc, tcell.ModNone)
+				h.ui(func() {
+					if len(d.history) != 1 || d.view.Title != "FIRST" || !d.text.HasFocus() {
+						t.Error("child Escape popped history or lost detail focus")
+					}
+				})
+			}
+			h.typeText("cdraft q/")
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.ui(func() {
+				d.back()
+				if !d.painter.HasPage("discard") || len(d.history) != 1 {
+					t.Error("draft cancellation bypassed history protection")
+				}
+			})
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.key(tcell.KeyCtrlS, tcell.ModNone)
+			request := await(t, requests)
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.key(tcell.KeyCtrlC, tcell.ModNone)
+			h.ui(func() {
+				d.back()
+				if len(d.history) != 1 || d.view.Title != "FIRST" || !d.composer.posting || d.composer.draft.GetText() != request.body {
+					t.Error("pending post allowed history traversal or changed its draft")
+				}
+			})
+			request.result <- errors.New("post offline")
+			h.wait("failed post retained", func() bool { return !d.composer.posting })
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.key(tcell.KeyTab, tcell.ModNone)
+			h.key(tcell.KeyEnter, tcell.ModNone)
+			h.ui(func() {
+				if d.composer != nil || len(d.history) != 1 || d.view.Title != "FIRST" {
+					t.Error("explicit draft discard popped navigation history")
+				}
+			})
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.ui(func() {
+				if d.view.Title != "ROOT" || len(d.history) != 0 {
+					t.Error("detail Escape did not resume history after child cancellation")
+				}
+			})
+		})
+	}
+}
+
+func TestDetailHistoryCloseClearsFrames(t *testing.T) {
+	for _, host := range []string{"list", "standalone"} {
+		for _, exit := range []string{"q", "CtrlC", "teardown"} {
+			t.Run(host+"/"+exit, func(t *testing.T) {
+				actions := make(chan ticketAction, 32)
+				h, d, table := newHistoryHarness(t, host, historyView("ROOT", actions))
+				for _, ticket := range []string{"ONE", "TWO", "THREE"} {
+					navigateHistory(h, d, ticket, ticket)
+				}
+				started := make(chan struct{})
+				result := make(chan detailResult, 1)
+				var backing []detailSnapshot
+				h.ui(func() {
+					backing = d.history
+					d.view.Load = func() (DetailContent, error) {
+						close(started)
+						r := <-result
+						return DetailContent{Text: r.body}, r.err
+					}
+				})
+				h.key(tcell.KeyF5, tcell.ModNone)
+				await(t, started)
+				if exit == "q" && table != nil {
+					h.typeText("q")
+				} else {
+					switch exit {
+					case "q":
+						h.app.QueueEvent(tcell.NewEventKey(tcell.KeyRune, 'q', tcell.ModNone))
+					case "CtrlC":
+						h.app.QueueEvent(tcell.NewEventKey(tcell.KeyCtrlC, 0, tcell.ModNone))
+					default:
+						h.app.Stop()
+					}
+					await(t, h.done)
+				}
+				result <- detailResult{body: "late"}
+				awaitDetailWorkers(t, d)
+				assertHistoryReleased(t, d, backing)
+				if d.active || d.view.Title != "THREE" {
+					t.Error("direct exit traversed history instead of closing")
+				}
+				if exit == "q" && table != nil {
+					h.typeText("v")
+					h.wait("fresh reopened session", func() bool { return table.detail != nil && table.detail.settled == nil })
+					h.ui(func() {
+						if table.detail == d || table.detail.view.Title != "ROOT" || len(table.detail.history) != 0 {
+							t.Error("reopened session retained closed history")
+						}
+					})
+				}
+			})
+		}
+	}
+}
+
+func TestDetailHistoryRestoresActionBindings(t *testing.T) {
+	for _, host := range []string{"list", "standalone"} {
+		t.Run(host, func(t *testing.T) {
+			actions := make(chan ticketAction, 32)
+			h, d, _ := newHistoryHarness(t, host, historyView("ROOT", actions))
+			expectTicketAction(t, actions, ticketAction{kind: "load", ticket: "ROOT"})
+			for _, jump := range [][2]string{{"ROOT", "FIRST"}, {"FIRST", "SECOND"}} {
+				navigateHistory(h, d, jump[1], jump[1])
+				expectTicketAction(t, actions, ticketAction{kind: "open", ticket: jump[0], target: jump[1]})
+				expectTicketAction(t, actions, ticketAction{kind: "load", ticket: jump[1]})
+			}
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			for _, kind := range []string{"comment", "reply"} {
+				if kind == "comment" {
+					h.typeText("c")
+				} else {
+					h.typeText("r")
+					h.key(tcell.KeyEnter, tcell.ModNone)
+				}
+				h.typeText(kind)
+				h.key(tcell.KeyCtrlS, tcell.ModNone)
+				want := ticketAction{kind: kind, ticket: "FIRST", body: kind}
+				if kind == "reply" {
+					want.target = "FIRST-root"
+				}
+				expectTicketAction(t, actions, want)
+				expectTicketAction(t, actions, ticketAction{kind: "load", ticket: "FIRST"})
+				h.wait("restored ticket post reloaded", func() bool { return d.composer == nil && d.settled == nil })
+			}
+			for _, key := range []tcell.Key{tcell.KeyCtrlR, tcell.KeyF5} {
+				h.key(key, tcell.ModNone)
+				expectTicketAction(t, actions, ticketAction{kind: "load", ticket: "FIRST"})
+				h.wait("restored ticket reload", func() bool { return d.settled == nil })
+			}
+			navigateHistory(h, d, "7", "FIRST-7")
+			expectTicketAction(t, actions, ticketAction{kind: "open", ticket: "FIRST", target: "7"})
+			expectTicketAction(t, actions, ticketAction{kind: "load", ticket: "FIRST-7"})
+			h.key(tcell.KeyEsc, tcell.ModNone)
+			h.ui(func() {
+				if d.view.Title != "FIRST" || d.posted != "Reply" || d.status.GetText(false) != "Reply posted. "+d.keys || len(d.history) != 1 {
+					t.Error("post/reload/numeric navigation changed restored history or notice")
+				}
+			})
+		})
 	}
 }

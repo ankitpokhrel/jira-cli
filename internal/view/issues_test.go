@@ -269,16 +269,24 @@ func TestIssueDetailCallbacks(t *testing.T) {
 			if err := detail.SubmitComment(body); err != nil {
 				t.Fatalf("submit comment: %v", err)
 			}
-			out, err = detail.Load()
-			if err != nil || !strings.Contains(out.Text, "Fresh comment") {
-				t.Fatalf("reload did not show new comment: output %q, error %v", out.Text, err)
-			}
+			assertIssueDetailContains(t, detail, "Fresh comment")
 			list.Display.Comments = 0
+			assertIssueDetailContains(t, detail, "Fresh comment")
+			detail = list.detailView(client, "TEST-2", newRenderer)
 			out, err = detail.Load()
 			if err != nil || strings.Contains(out.Text, "Fresh comment") {
 				t.Errorf("zero comment limit not respected: output %q, error %v", out.Text, err)
 			}
 		})
+	}
+}
+
+// assertIssueDetailContains reloads the captured descriptor instead of rebuilding it from mutable list state.
+func assertIssueDetailContains(t *testing.T, detail tui.DetailView, text string) {
+	t.Helper()
+	content, err := detail.Load()
+	if err != nil || !strings.Contains(content.Text, text) {
+		t.Fatalf("expected reloaded details to contain %q: output %q, error %v", text, content.Text, err)
 	}
 }
 
@@ -462,7 +470,8 @@ func TestIssueDetailThreadCallbacks(t *testing.T) {
 	}
 	before := threadRequests.Load()
 	list.Display.Comments = 0
-	assertReplyPostingGated(t, list.detailView(client, "TEST-2", newRenderer))
+	detail = list.detailView(client, "TEST-2", newRenderer)
+	assertReplyPostingGated(t, detail)
 	out, err = detail.Load()
 	if err != nil || threadRequests.Load() != before || strings.Contains(out.Text, "Native reply") || strings.Contains(out.Text, "Existing comment") {
 		t.Fatalf("zero limit fetched/displayed thread content: output %q, error %v", out.Text, err)

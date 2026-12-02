@@ -164,7 +164,7 @@ The lists are displayed in an interactive UI by default.
 
 #### Open another ticket from details
 
-In the in-app ticket details opened with `v`, press `/` to answer **Which ticket would you like to view?**
+In `jira issue view ISSUE-1` or the in-app ticket details opened with `v`, press `/` to answer **Which ticket would you like to view?**
 Enter a full key such as `ISSUE-123`, or a positive number to use the currently viewed ticket's project, then press `ENTER`.
 Keys are case-insensitive; surrounding spaces are ignored. Full keys can open tickets in another project or outside the current list.
 Ticket keys and numbers are supported, not URLs or full-text/JQL searches; leading zeros are rejected.
@@ -172,9 +172,12 @@ Ticket keys and numbers are supported, not URLs or full-text/JQL searches; leadi
 The new ticket opens in the same TUI with the existing comment/thread settings. Its title, content, comment/reply actions, and reply targets switch together only after loading succeeds.
 A failed lookup leaves the current ticket intact and the prompt editable. `ESC` / `CTRL + c` cancels the prompt, including a pending lookup, without closing the detail view.
 Cancelled or superseded results cannot replace the active ticket. The underlying list selection and scroll position are preserved.
-`q` / `ESC` from the detail view still returns to that list; there is no ticket-history stack.
+`ESC` from details goes back through successfully opened tickets, restoring their last loaded content, scroll position, and actions without fetching again.
+For example, after `v`, `/issue1`, `/issue2`, `/issue3`, pressing `ESC` returns to issue2; further presses return to issue1 and the original issue.
+When history is empty, `ESC` returns to the list or exits standalone `jira issue view`. `q` returns to the list or exits immediately, regardless of history.
+Failed or cancelled lookups and reloads do not add history. Use `CTRL + r` / `F5` to refresh a restored ticket.
 
-`/` remains ordinary text while writing a comment or reply. Standalone `jira issue view` continues to use a pager and does not handle this shortcut.
+`/` remains ordinary text while writing a comment or reply.
 
 #### Experimental native comment threads (Jira Cloud)
 
@@ -197,11 +200,11 @@ The `c` comment composer still posts a **top-level comment**. In the in-app tick
 
 #### Reply to a thread
 
-With `--comment-threads` and a positive `--comments` limit, press `r` in the ticket details opened with `v`.
+With `--comment-threads` and a positive `--comments` limit, press `r` in `jira issue view ISSUE-1` or the ticket details opened with `v`.
 Choose one of the displayed root threads using the arrow keys and `ENTER`, then write your reply in the existing multiline editor.
 The picker shows the thread ID, author, timestamp, and a short preview; the reply editor identifies the selected thread and issue.
 `CTRL + s`, supported `SHIFT + ENTER`, or **Post** sends the reply. `TAB` still inserts text, `SHIFT + TAB` focuses Post, and `ESC` / `CTRL + c` cancels safely.
-Cancelling the picker returns to the same detail position. Standalone `jira issue view` still uses a pager and does not handle the `r` shortcut.
+Cancelling the picker returns to the same detail position in either entry point.
 
 Reply posting uses a separate experimental mutation only after you explicitly submit the draft. It never falls back to a new top-level comment.
 Initially, replies are limited to unrestricted threads in Software/Business projects; restricted, internal, service-management, or unknown contexts are rejected before writing.
@@ -215,10 +218,10 @@ Replies are never retried automatically. A confirmed reply followed by a failed 
 
 #### Comment from ticket details
 
-In `jira issue list`, press `v` to open the selected ticket inside the terminal UI, then press `c` to write a comment.
-The ticket list's `c` shortcut still copies the issue URL. Standalone `jira issue view` and explorer views continue to use the configured pager.
+Run `jira issue view ISSUE-1`, or press `v` in `jira issue list`, then press `c` to write a comment inside the terminal UI.
+The ticket list's `c` shortcut still copies the issue URL. Explorer views continue to use the configured pager.
 
-- In ticket details, use arrow keys or Page Up / Page Down to scroll, `CTRL + r` / `F5` to reload, and `q` / `ESC` to return to the same list position.
+- In ticket details, use arrow keys or Page Up / Page Down to scroll and `CTRL + r` / `F5` to reload. `ESC` returns to the previous ticket; with no history, it exits a standalone view or returns to the same list position. `q` exits or returns to the list directly.
 - In the comment editor, `ENTER` inserts a newline; multiline paste is supported.
 - Press `TAB` in the editor to insert a tab character. `SHIFT + TAB` moves focus backward; from the editor it focuses **Post**, and `ENTER` activates the focused button. `CTRL + s` posts directly.
 - Press `ESC`, `CTRL + c`, or **Cancel** to return to the ticket. A nonempty draft requires confirmation before it is discarded.
@@ -490,7 +493,9 @@ To transition the selected issue from the TUI, press `m`.
 The `view` command lets you see issue details in a terminal. Atlassian document is roughly converted to Markdown
 and is nicely displayed in the terminal.
 
-The command uses `less` as a pager by default. To set your own pager, see https://github.com/ankitpokhrel/jira-cli/discussions/569.
+On an interactive terminal, the command opens the same in-app details as the issue list's `v` shortcut: `c` composes a comment, `r` selects a native reply thread, `/` opens another ticket, `CTRL + r` / `F5` reloads, `ESC` goes back through opened tickets (exiting when history is empty), and `q` exits directly.
+Replies require `--comment-threads` and a positive comment limit. Comments and replies are sent only after explicit Post.
+This mode does not use `JIRA_PAGER` or `PAGER`. `--plain`, `--raw`, and redirected output retain their non-interactive behavior.
 
 ```sh
 $ jira issue view ISSUE-1

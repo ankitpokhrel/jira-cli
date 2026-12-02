@@ -56,6 +56,20 @@ func TestCommentThreadFlags(t *testing.T) {
 	}
 }
 
+// TestViewKeyboardHelp keeps the standalone entry point discoverable without an extra opt-in flag.
+func TestViewKeyboardHelp(t *testing.T) {
+	t.Parallel()
+	cmd := issueCommand(t, "view")
+	for _, term := range []string{"interactive terminal", "c composes", "r chooses", "/ opens", "CtrlR/F5", "Esc goes back", "history", "q exits", "explicit Post", "--plain", "--raw", "redirected", "no external pager"} {
+		if !strings.Contains(cmd.Long, term) {
+			t.Errorf("standalone view help is missing %q", term)
+		}
+	}
+	if cmd.Flags().Lookup("interactive") != nil {
+		t.Error("standalone keyboard controls must not require a separate interactive flag")
+	}
+}
+
 // TestCommentThreadFlagGroups rejects raw threaded output while preserving supported flat and hidden-comment combinations.
 func TestCommentThreadFlagGroups(t *testing.T) {
 	for _, name := range []string{"list", "view"} {

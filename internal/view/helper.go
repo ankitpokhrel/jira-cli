@@ -71,7 +71,8 @@ IN ISSUE DETAILS
 * [yellow]c[default] to write a top-level multiline comment
 * [yellow]r[default] to choose a displayed native thread and reply
 * [yellow]CTRL + r / F5[default] to reload the ticket
-* [yellow]q / ESC[default] to return to the list
+* [yellow]ESC[default] to return to the previous ticket (or the list when history is empty)
+* [yellow]q[default] to return directly to the list
 
 Opt in with --comment-threads (experimental Jira Cloud, API-token Basic auth).
 --comments N then shows N complete root threads with all replies; 0 hides comments.

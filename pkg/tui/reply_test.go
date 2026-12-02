@@ -305,6 +305,72 @@ func TestReplySubmissionPathsAndImmutableBinding(t *testing.T) {
 	}
 }
 
+func TestCommentAndReplyPasteLineEndings(t *testing.T) {
+	want := "\n  cvqr/m? literal \\n\n\n```go\n\tvalue := \"λ\"\n```\n\n"
+	for _, mode := range []string{"c", "r"} {
+		for _, tc := range []struct{ name, raw string }{
+			{"LF", want},
+			{"CRLF", strings.ReplaceAll(want, "\n", "\r\n")},
+			{"CR", strings.ReplaceAll(want, "\n", "\r")},
+			{"mixed", "\r\n  cvqr/m? literal \\n\r\r\n```go\n\tvalue := \"λ\"\r```\n\r\n"},
+		} {
+			t.Run(mode+"/"+tc.name, func(t *testing.T) {
+				requests := make(chan replyRequest, 2)
+				submit := replyCallback(requests)
+				view := replyTestView(t, replyTestContent(), submit)
+				view.SubmitComment = func(body string) error { return submit("", body) }
+				h := newDetailHarness(t, detailOption(view))
+				h.open()
+				h.typeText(mode)
+				var target string
+				if mode == "r" {
+					target = "root-2"
+					h.key(tcell.KeyDown, tcell.ModNone)
+					h.key(tcell.KeyEnter, tcell.ModNone)
+				}
+				h.paste(tc.raw)
+				h.paste("\x13\x03") // Pasted CtrlS/CtrlC must not submit or exit.
+				h.ui(func() {
+					c := h.table.detail.composer
+					if c == nil {
+						t.Error("pasted shortcuts closed the composer")
+						return
+					}
+					if c.draft.GetText() != want || c.replyID != target || c.posting || !c.draft.HasFocus() {
+						t.Errorf("pasted editor = %q, target %q, posting %v; want %q, target %q, not posting", c.draft.GetText(), c.replyID, c.posting, want, target)
+					}
+				})
+				select {
+				case request := <-requests:
+					request.result <- errors.New("unexpected automatic post")
+					t.Fatal("paste automatically posted")
+				default:
+				}
+				h.key(tcell.KeyCtrlS, tcell.ModNone)
+				request := await(t, requests)
+				if request.body != want || request.rootID != target {
+					t.Errorf("submitted = %q to %q, want %q to %q", request.body, request.rootID, want, target)
+				}
+				h.paste("q\r\nr\rc\n\n\t```\r\n")
+				h.ui(func() {
+					c := h.table.detail.composer
+					if c == nil || !c.posting || c.draft.GetText() != want {
+						t.Error("paste edited or closed a pending post")
+					}
+				})
+				select {
+				case duplicate := <-requests:
+					duplicate.result <- errors.New("duplicate post")
+					t.Error("pending paste posted twice")
+				default:
+				}
+				request.result <- nil
+				h.wait("pasted draft posted", func() bool { return h.table.detail.composer == nil })
+			})
+		}
+	}
+}
+
 // TestReplyRejectsWhitespaceWithoutLosingTarget rejects empty Unicode-whitespace replies locally without losing the root or draft.
 func TestReplyRejectsWhitespaceWithoutLosingTarget(t *testing.T) {
 	requests := make(chan replyRequest, 1)

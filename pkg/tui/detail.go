@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
@@ -32,7 +33,7 @@ type DetailContent struct {
 	ReplyUnavailable string
 }
 
-// DetailView binds a detail page and its actions to the selected item.
+// DetailView binds a detail page and its actions to one item.
 type DetailView struct {
 	// Title is displayed in the detail page's border.
 	Title string
@@ -52,10 +53,14 @@ type DetailView struct {
 // Returned callbacks must capture the target; they run asynchronously.
 type DetailViewFunc func(row, col int, data any) DetailView
 
-// tableDetail holds UI-loop-owned state; loadID invalidates stale loads and
-// reply selections when a reload or ticket switch supersedes their snapshot.
-type tableDetail struct {
-	table    *Table
+// detailController holds UI-loop-owned state; active and loadID invalidate
+// completions after close and snapshots superseded by reload or navigation.
+type detailController struct {
+	screen   *Screen
+	painter  *tview.Pages
+	active   bool
+	onClose  func()
+	keys     string
 	view     DetailView
 	text     *tview.TextView
 	status   *tview.TextView
@@ -63,14 +68,21 @@ type tableDetail struct {
 	loadID   uint64
 	posted   string
 	prompt   *ticketPrompt
+	history  []detailSnapshot
+	settled  *detailSnapshot
 
 	picker           *tview.List
 	replyTargets     []ReplyTarget
 	replyUnavailable string
+
+	completionMu      sync.Mutex
+	completionsClosed bool
+	queuedCompletions sync.WaitGroup
+	workers           sync.WaitGroup
 }
 
 const (
-	detailKeys              = "c: comment · r: reply · /: view ticket · CtrlR/F5: reload · q/Esc: back"
+	detailKeys              = "c: comment · r: reply · /: view ticket · CtrlR/F5: reload · Esc: back · q: list"
 	composerKeys            = "Enter: newline · ShiftTab: focus buttons\nCtrlS/ShiftEnter: post · Esc/CtrlC: cancel"
 	composerButtonWidth     = 12
 	replyPreviewLimit       = 80
@@ -78,65 +90,152 @@ const (
 	replySelectionExpired   = "Thread selection expired; cancel and choose a thread again. No request sent."
 )
 
-// captureComposerInterrupts intercepts CtrlC before tview's application-level
-// exit handling, allowing prompts to cancel and nonempty drafts to be protected.
-// The returned callback restores the previous capture when the table exits.
-func (t *Table) captureComposerInterrupts() func() {
-	previous := t.screen.GetInputCapture()
-	t.screen.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
-		// tview handles CtrlC before primitive captures can protect a draft.
-		if ev.Key() == tcell.KeyCtrlC && t.detail != nil {
-			if t.detail.prompt != nil {
-				t.detail.closeTicketPrompt()
+// RunDetail opens a standalone detail screen and returns when the user exits.
+func RunDetail(view DetailView) error {
+	return newStandaloneDetail(NewScreen(), view).run()
+}
+
+// newStandaloneDetail applies terminal defaults before constructing any primitives.
+func newStandaloneDetail(screen *Screen, view DetailView) *detailController {
+	tview.Styles.PrimitiveBackgroundColor = tcell.ColorDefault
+	return newDetailController(screen, tview.NewPages(), view, screen.Stop)
+}
+
+// newDetailController binds one session to its host's screen, pages, and close action.
+func newDetailController(screen *Screen, painter *tview.Pages, view DetailView, onClose func()) *detailController {
+	d := &detailController{screen: screen, painter: painter, active: true, onClose: onClose, keys: detailKeys, view: view}
+	d.text = tview.NewTextView().SetDynamicColors(true).SetScrollable(true).SetWrap(true)
+	d.text.SetBorder(true).SetTitle(tview.Escape(view.Title))
+	d.status = tview.NewTextView().SetWrap(true)
+	page := tview.NewFlex().SetDirection(tview.FlexRow).
+		AddItem(d.text, 0, 1, true).
+		AddItem(d.status, 3, 0, false)
+	page.SetInputCapture(d.captureDetailInput)
+	painter.AddPage("detail", page, true, true)
+	screen.SetFocus(d.text)
+	return d
+}
+
+// run owns the standalone event loop and drains admitted updates before stopping it.
+func (d *detailController) run() error {
+	d.keys = strings.TrimSuffix(detailKeys, "list") + "exit"
+	stop := d.onClose
+	d.onClose = func() {
+		go func() {
+			d.queuedCompletions.Wait()
+			stop()
+		}()
+	}
+	d.screen.EnablePaste(true)
+	restoreCapture := captureDetailInterrupts(d.screen, func() *detailController { return d }, d.close)
+	defer restoreCapture()
+	defer func() {
+		d.closeCompletions()
+		d.clearHistory()
+		d.active = false
+	}()
+
+	previous := d.screen.GetBeforeDrawFunc()
+	started := false
+	d.screen.SetBeforeDrawFunc(func(screen tcell.Screen) bool {
+		if !started {
+			started = true
+			// Draw callbacks hold the application lock; queue startup on the
+			// event loop instead of changing focus or waiting for updates here.
+			d.startWorker(func() { d.queueCompletion(d.load) })
+		}
+		return previous != nil && previous(screen)
+	})
+	defer d.screen.SetBeforeDrawFunc(previous)
+	return d.screen.Paint(d.painter)
+}
+
+// startWorker tracks callbacks that may outlive the session until their I/O returns.
+func (d *detailController) startWorker(work func()) {
+	d.workers.Add(1)
+	go func() {
+		defer d.workers.Done()
+		work()
+	}()
+}
+
+// queueCompletion admits updates atomically with close; workers never read UI state.
+func (d *detailController) queueCompletion(update func()) {
+	d.completionMu.Lock()
+	if d.completionsClosed {
+		d.completionMu.Unlock()
+		return
+	}
+	d.queuedCompletions.Add(1)
+	d.completionMu.Unlock()
+	defer d.queuedCompletions.Done()
+	d.screen.QueueUpdateDraw(update)
+}
+
+// closeCompletions rejects late results without waiting for uncancellable I/O.
+func (d *detailController) closeCompletions() {
+	d.completionMu.Lock()
+	d.completionsClosed = true
+	d.completionMu.Unlock()
+}
+
+// captureDetailInterrupts protects child views before tview's CtrlC exit handling.
+// onInterrupt replaces default exit only if the previous capture passes CtrlC through.
+func captureDetailInterrupts(screen *Screen, current func() *detailController, onInterrupt func()) func() {
+	previous := screen.GetInputCapture()
+	screen.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
+		if d := current(); ev.Key() == tcell.KeyCtrlC && d != nil && d.active {
+			if d.prompt != nil {
+				d.closeTicketPrompt()
 				return nil
 			}
-			if t.detail.picker != nil {
-				t.detail.closeReplyPicker()
+			if d.picker != nil {
+				d.closeReplyPicker()
 				return nil
 			}
-			if t.detail.composer != nil {
-				if !t.painter.HasPage("discard") {
-					t.detail.cancelComposer()
+			if d.composer != nil {
+				if !d.painter.HasPage("discard") {
+					d.cancelComposer()
 				}
 				return nil
 			}
 		}
+		captured := ev
 		if previous != nil {
-			return previous(ev)
+			captured = previous(ev)
 		}
-		return ev
+		if captured == ev && ev.Key() == tcell.KeyCtrlC && onInterrupt != nil {
+			onInterrupt()
+			return nil
+		}
+		return captured
 	})
-	return func() { t.screen.SetInputCapture(previous) }
+	return func() { screen.SetInputCapture(previous) }
 }
 
 // openDetail captures the selected ticket before workers start, so later table
 // selection changes cannot redirect detail loads or comment submissions.
 func (t *Table) openDetail() {
 	r, c := t.view.GetSelection()
-	if t.detailViewFunc == nil || len(t.data) == 0 || len(t.data[0]) == 0 ||
+	if t.detail != nil || t.detailViewFunc == nil || len(t.data) == 0 || len(t.data[0]) == 0 ||
 		r <= 0 || r >= len(t.data) || c < 0 || c >= len(t.data[0]) || len(t.data[r]) < len(t.data[0]) {
 		return
 	}
 	// Resolve the target before starting workers, not from a later table selection.
-	d := &tableDetail{table: t, view: t.detailViewFunc(r, c, t.data)}
-	t.detail = d
-	d.text = tview.NewTextView().SetDynamicColors(true).SetScrollable(true).SetWrap(true)
-	d.text.SetBorder(true).SetTitle(tview.Escape(d.view.Title))
-	d.status = tview.NewTextView().SetWrap(true)
-	page := tview.NewFlex().SetDirection(tview.FlexRow).
-		AddItem(d.text, 0, 1, true).
-		AddItem(d.status, 3, 0, false)
-	page.SetInputCapture(d.captureDetailInput)
-	t.painter.AddPage("detail", page, true, true)
-	t.screen.SetFocus(d.text)
-	d.load()
+	t.detail = newDetailController(t.screen, t.painter, t.detailViewFunc(r, c, t.data), func() {
+		t.detail = nil
+		t.screen.SetFocus(t.view)
+	})
+	t.detail.load()
 }
 
 // captureDetailInput consumes detail actions while passing scrolling keys through;
 // the slash shortcut is active only with detail text focus, not in an editor.
-func (d *tableDetail) captureDetailInput(ev *tcell.EventKey) *tcell.EventKey {
+func (d *detailController) captureDetailInput(ev *tcell.EventKey) *tcell.EventKey {
 	switch {
-	case ev.Key() == tcell.KeyEsc || ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
+	case ev.Key() == tcell.KeyEsc:
+		d.back()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 'q':
 		d.close()
 	case ev.Key() == tcell.KeyCtrlR || ev.Key() == tcell.KeyF5:
 		d.load()
@@ -152,19 +251,39 @@ func (d *tableDetail) captureDetailInput(ev *tcell.EventKey) *tcell.EventKey {
 	return nil
 }
 
-// close abandons pending navigation and returns focus to the existing list
-// instead of rebuilding it or changing its selection.
-func (d *tableDetail) close() {
+// close invalidates the session before handing focus or shutdown back to its host.
+func (d *detailController) close() {
+	if !d.active {
+		return
+	}
+	if d.composer != nil {
+		if !d.painter.HasPage("discard") {
+			d.cancelComposer()
+		}
+		return
+	}
 	d.closeTicketPrompt()
-	d.table.detail = nil
-	d.table.painter.RemovePage("detail")
-	d.table.screen.SetFocus(d.table.view)
+	if d.picker != nil {
+		d.closeReplyPicker()
+	}
+	d.closeCompletions()
+	d.clearHistory()
+	d.active = false
+	d.painter.RemovePage("detail")
+	d.onClose()
 }
 
 // load expires reply selections immediately and applies only the latest worker's
 // result on the UI loop. A reload failure preserves any confirmed-post notice.
-func (d *tableDetail) load() {
+func (d *detailController) load() {
+	if !d.active {
+		return
+	}
 	d.closeTicketPrompt()
+	if d.settled == nil {
+		snapshot := d.captureSnapshot()
+		d.settled = &snapshot
+	}
 	d.loadID++
 	loadID := d.loadID
 	d.replyTargets = nil
@@ -181,18 +300,20 @@ func (d *tableDetail) load() {
 		prefix = d.posted + " posted. "
 	}
 	if d.view.Load == nil {
+		d.settled = nil
 		d.replyUnavailable = "Reply threads unavailable: no detail loader."
-		d.status.SetText(prefix + "Details unavailable: no loader.\n" + detailKeys)
+		d.status.SetText(prefix + "Details unavailable: no loader.\n" + d.keys)
 		return
 	}
-	d.status.SetText(prefix + "Loading...\n" + detailKeys)
+	d.status.SetText(prefix + "Loading...\n" + d.keys)
 	load := d.view.Load
-	go func() {
+	d.startWorker(func() {
 		content, err := load()
-		d.table.screen.QueueUpdateDraw(func() {
-			if d.table.detail != d || d.loadID != loadID {
+		d.queueCompletion(func() {
+			if !d.active || d.loadID != loadID {
 				return
 			}
+			d.settled = nil
 			if err != nil {
 				d.replyUnavailable = "Reply threads unavailable: detail load failed. CtrlR/F5: retry."
 				message := "Load failed: "
@@ -205,9 +326,9 @@ func (d *tableDetail) load() {
 			// Escape user text first so ANSI-generated tags remain the only styling.
 			d.text.SetText(tview.TranslateANSI(tview.Escape(content.Text))).ScrollToBeginning()
 			d.replyTargets, d.replyUnavailable = replySnapshot(content)
-			d.status.SetText(prefix + detailKeys)
+			d.status.SetText(prefix + d.keys)
 		})
-	}()
+	})
 }
 
 // replySnapshot copies and validates the loaded targets so the picker cannot
@@ -249,8 +370,8 @@ func plainReplyText(text string) string {
 
 // openReplyPicker binds choices to the current load generation so a stale picker
 // cannot open a reply composer after a reload or ticket switch.
-func (d *tableDetail) openReplyPicker() {
-	if d.picker != nil || d.composer != nil || d.prompt != nil {
+func (d *detailController) openReplyPicker() {
+	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil {
 		return
 	}
 	if d.replyUnavailable != "" || len(d.replyTargets) == 0 {
@@ -258,7 +379,7 @@ func (d *tableDetail) openReplyPicker() {
 		if d.posted != "" {
 			message = d.posted + " posted. " + message
 		}
-		d.status.SetText(message + "\n" + detailKeys)
+		d.status.SetText(message + "\n" + d.keys)
 		return
 	}
 	targets, loadID := d.replyTargets, d.loadID
@@ -274,7 +395,7 @@ func (d *tableDetail) openReplyPicker() {
 		picker.AddItem(tview.Escape(main), tview.Escape(string(preview)), 0, nil)
 	}
 	picker.SetSelectedFunc(func(index int, _, _ string, _ rune) {
-		if d.table.detail != d || d.picker != picker || d.loadID != loadID || index < 0 || index >= len(targets) {
+		if !d.active || d.picker != picker || d.loadID != loadID || index < 0 || index >= len(targets) {
 			return
 		}
 		target := targets[index]
@@ -294,20 +415,20 @@ func (d *tableDetail) openReplyPicker() {
 	})
 	footer := tview.NewTextView().SetText(fmt.Sprintf("%d threads · ↑/↓: choose · Enter: reply · Esc/CtrlC: cancel", len(targets)))
 	page := tview.NewFlex().SetDirection(tview.FlexRow).AddItem(picker, 0, 1, true).AddItem(footer, 2, 0, false)
-	d.table.painter.AddPage("reply-picker", page, true, true)
-	d.table.screen.SetFocus(picker)
+	d.painter.AddPage("reply-picker", page, true, true)
+	d.screen.SetFocus(picker)
 }
 
 // closeReplyPicker returns to the existing detail text without resetting scroll.
-func (d *tableDetail) closeReplyPicker() {
+func (d *detailController) closeReplyPicker() {
 	d.picker = nil
-	d.table.painter.RemovePage("reply-picker")
-	d.table.screen.SetFocus(d.text)
+	d.painter.RemovePage("reply-picker")
+	d.screen.SetFocus(d.text)
 }
 
 // openReplyComposer captures the chosen root in the submit callback; an absent
 // reply handler stays unavailable rather than falling back to a top-level comment.
-func (d *tableDetail) openReplyComposer(rootID string) {
+func (d *detailController) openReplyComposer(rootID string) {
 	callback := d.view.SubmitReply
 	var submit func(string) error
 	if callback != nil {
@@ -318,12 +439,12 @@ func (d *tableDetail) openReplyComposer(rootID string) {
 
 // openComposer uses the captured top-level comment handler independently of
 // thread selection, keeping the c action distinct from a native reply.
-func (d *tableDetail) openComposer() {
-	if d.picker != nil || d.composer != nil || d.prompt != nil {
+func (d *detailController) openComposer() {
+	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil {
 		return
 	}
 	if d.view.SubmitComment == nil {
-		d.status.SetText("Commenting unavailable.\n" + detailKeys)
+		d.status.SetText("Commenting unavailable.\n" + d.keys)
 		return
 	}
 	d.showComposer("", d.view.SubmitComment)
@@ -331,8 +452,8 @@ func (d *tableDetail) openComposer() {
 
 // showComposer binds a draft to its submit callback and load generation while
 // leaving Enter and Tab available for multiline text instead of form submission.
-func (d *tableDetail) showComposer(replyID string, submit func(string) error) {
-	if d.picker != nil || d.composer != nil || d.prompt != nil {
+func (d *detailController) showComposer(replyID string, submit func(string) error) {
+	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil {
 		return
 	}
 	kind, title := "Comment", "New comment"
@@ -375,7 +496,7 @@ func (d *tableDetail) showComposer(replyID string, submit func(string) error) {
 			items := []tview.Primitive{c.draft, c.cancel, c.post}
 			for i, item := range items {
 				if item.HasFocus() {
-					d.table.screen.SetFocus(items[(i+len(items)-1)%len(items)])
+					d.screen.SetFocus(items[(i+len(items)-1)%len(items)])
 					break
 				}
 			}
@@ -383,13 +504,13 @@ func (d *tableDetail) showComposer(replyID string, submit func(string) error) {
 		}
 		return ev
 	})
-	d.table.painter.AddPage("composer", c, true, true)
-	d.table.screen.SetFocus(c.draft)
+	d.painter.AddPage("composer", c, true, true)
+	d.screen.SetFocus(c.draft)
 }
 
 // cancelComposer requires confirmation before discarding nonempty text and
 // refuses cancellation during a write so its outcome cannot be hidden.
-func (d *tableDetail) cancelComposer() {
+func (d *detailController) cancelComposer() {
 	c := d.composer
 	if c == nil || c.posting {
 		return
@@ -400,30 +521,30 @@ func (d *tableDetail) cancelComposer() {
 	}
 	confirm := tview.NewModal().SetText("Discard this draft?").AddButtons([]string{"Keep editing", "Discard"})
 	confirm.SetDoneFunc(func(index int, _ string) {
-		d.table.painter.RemovePage("discard")
+		d.painter.RemovePage("discard")
 		if index == 1 {
 			d.closeComposer()
 			return
 		}
-		d.table.screen.SetFocus(c.draft)
+		d.screen.SetFocus(c.draft)
 	})
-	d.table.painter.AddPage("discard", confirm, true, true)
+	d.painter.AddPage("discard", confirm, true, true)
 	confirm.SetFocus(0)
-	d.table.screen.SetFocus(confirm)
+	d.screen.SetFocus(confirm)
 }
 
 // closeComposer drops the editor only after successful posting or explicit
 // discard, returning focus without replacing the detail text.
-func (d *tableDetail) closeComposer() {
-	d.table.painter.RemovePage("composer")
+func (d *detailController) closeComposer() {
+	d.painter.RemovePage("composer")
 	d.composer = nil
-	d.table.screen.SetFocus(d.text)
+	d.screen.SetFocus(d.text)
 }
 
 // submit locks the draft during one write and clears it only when the callback
 // confirms success. Errors retain text and target; a later reload failure must
 // not turn a confirmed post into an invitation to submit it again.
-func (d *tableDetail) submit() {
+func (d *detailController) submit() {
 	c := d.composer
 	if c == nil || c.posting {
 		return
@@ -440,7 +561,7 @@ func (d *tableDetail) submit() {
 	body := c.draft.GetText()
 	if strings.TrimSpace(body) == "" {
 		c.status.SetText(c.kind + " must not be empty.\n" + composerKeys)
-		d.table.screen.SetFocus(c.draft)
+		d.screen.SetFocus(c.draft)
 		return
 	}
 	c.posting = true
@@ -449,10 +570,10 @@ func (d *tableDetail) submit() {
 	c.cancel.SetDisabled(true)
 	c.status.SetText("Posting... Please wait; draft is locked until the request completes.")
 	submit := c.submit
-	go func() {
+	d.startWorker(func() {
 		err := submit(body)
-		d.table.screen.QueueUpdateDraw(func() {
-			if d.table.detail != d || d.composer != c {
+		d.queueCompletion(func() {
+			if !d.active || d.composer != c {
 				return
 			}
 			c.posting = false
@@ -465,15 +586,16 @@ func (d *tableDetail) submit() {
 					message = "Reply not confirmed; check thread before retrying. Draft kept. Esc/CtrlC: cancel.\n"
 				}
 				c.status.SetText(message + err.Error())
-				d.table.screen.SetFocus(c.draft)
+				d.screen.SetFocus(c.draft)
 				return
 			}
 			c.draft.SetText("", false)
 			d.closeComposer()
 			d.posted = c.kind
+			d.status.SetText(c.kind + " posted. " + d.keys)
 			d.load()
 		})
-	}()
+	})
 }
 
 // commentComposer retains the target and load generation with the draft, while
