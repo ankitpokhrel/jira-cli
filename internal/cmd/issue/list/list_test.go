@@ -60,7 +60,7 @@ func TestCommentThreadFlags(t *testing.T) {
 func TestViewKeyboardHelp(t *testing.T) {
 	t.Parallel()
 	cmd := issueCommand(t, "view")
-	for _, term := range []string{"interactive terminal", "c composes", "r chooses", "/ opens", "CtrlR/F5", "Esc goes back", "history", "q exits", "explicit Post", "--plain", "--raw", "redirected", "no external pager"} {
+	for _, term := range []string{"interactive terminal", "c composes", "r chooses", "s shows all available transitions", "/ opens", "CtrlR/F5", "Esc goes back", "history", "q exits", "explicit Post", "--plain", "--raw", "redirected", "no external pager"} {
 		if !strings.Contains(cmd.Long, term) {
 			t.Errorf("standalone view help is missing %q", term)
 		}

@@ -2,10 +2,13 @@ package view
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/glamour"
@@ -69,20 +72,27 @@ type Issue struct {
 // RunIssueDetail opens a standalone issue screen with the same actions as list details.
 // Resolve the terminal theme before tcell starts consuming terminal input.
 func RunIssueDetail(client *jira.Client, server, key string, options IssueOption) error {
-	return tui.RunDetail(issueDetailView(client, server, key, options, newMDRendererFactory()))
+	return tui.RunDetail(issueDetailView(client, server, key, options, newMDRendererFactory(), nil))
 }
 
 // issueDetailView captures a ticket and its display policy for every load and write,
 // including navigation beyond the list or project that originally opened it.
-func issueDetailView(client *jira.Client, server, key string, options IssueOption, newRenderer mdRendererFactory) tui.DetailView {
+func issueDetailView(client *jira.Client, server, key string, options IssueOption, newRenderer mdRendererFactory, onStatusChange func(key, status string)) tui.DetailView {
 	detail := tui.DetailView{
+		Key:   strings.ToUpper(key),
 		Title: key,
+		LoadTransitions: func() ([]tui.DetailTransition, error) {
+			return issueTransitionOptions(client, key)
+		},
+		SubmitTransition: func(transitionID, resolutionID string) error {
+			return submitIssueTransition(client, key, transitionID, resolutionID)
+		},
 		OpenTicket: func(input string) (tui.DetailView, error) {
 			nextKey, err := normalizeNavigationKey(input, key)
 			if err != nil {
 				return tui.DetailView{}, err
 			}
-			return issueDetailView(client, server, nextKey, options, newRenderer), nil
+			return issueDetailView(client, server, nextKey, options, newRenderer, onStatusChange), nil
 		},
 		Load: func() (tui.DetailContent, error) {
 			// Reloads can overlap; each worker needs its own stateful renderer.
@@ -104,7 +114,7 @@ func issueDetailView(client *jira.Client, server, key string, options IssueOptio
 				return tui.DetailContent{}, fmt.Errorf("render issue %s: %w", key, err)
 			}
 			targets, unavailable := detail.replyTargets()
-			return tui.DetailContent{Text: out, ReplyTargets: targets, ReplyUnavailable: unavailable}, nil
+			return tui.DetailContent{Text: out, Status: iss.Fields.Status.Name, ReplyTargets: targets, ReplyUnavailable: unavailable}, nil
 		},
 		SubmitComment: func(body string) error {
 			if err := client.AddIssueComment(key, body, false); err != nil {
@@ -112,6 +122,9 @@ func issueDetailView(client *jira.Client, server, key string, options IssueOptio
 			}
 			return nil
 		},
+	}
+	if onStatusChange != nil {
+		detail.OnStatusChange = func(status string) { onStatusChange(key, status) }
 	}
 	if options.CommentThreads && options.NumComments > 0 {
 		detail.SubmitReply = func(rootID, body string) error {
@@ -122,6 +135,131 @@ func issueDetailView(client *jira.Client, server, key string, options IssueOptio
 		}
 	}
 	return detail
+}
+
+// issueTransitionOptions preserves Jira's complete response, annotating actions
+// this picker cannot safely submit instead of silently filtering them out.
+func issueTransitionOptions(client *jira.Client, key string) ([]tui.DetailTransition, error) {
+	transitions, err := api.ProxyTransitions(client, key)
+	if err != nil {
+		return nil, fmt.Errorf("load transitions for %s: %w", key, err)
+	}
+	options := make([]tui.DetailTransition, len(transitions))
+	for index, transition := range transitions {
+		if transition == nil {
+			options[index] = tui.DetailTransition{Name: "Invalid transition", Unavailable: "Jira returned an empty transition"}
+			continue
+		}
+		option := tui.DetailTransition{ID: transition.ID.String(), Name: transition.Name}
+		if transition.To != nil {
+			option.Status = transition.To.Name
+		}
+		option.ResolutionRequired, option.Resolutions, option.Unavailable = transitionRequirements(transition.Fields)
+		if !validTransitionID(option.ID) {
+			option.Unavailable = "Jira returned an invalid transition ID"
+		}
+		options[index] = option
+	}
+	return options, nil
+}
+
+// transitionRequirements never invents required values or treats absent field
+// metadata as proof that no transition screen fields are required.
+func transitionRequirements(fields map[string]*jira.TransitionField) (bool, []tui.TransitionResolution, string) {
+	if fields == nil {
+		return false, nil, "Transition field requirements are unavailable; use the CLI or browser"
+	}
+	var unsupported []string
+	var resolution *jira.TransitionField
+	for id, field := range fields {
+		if field == nil {
+			unsupported = append(unsupported, id+" (metadata unavailable)")
+			continue
+		}
+		if !field.Required {
+			continue
+		}
+		if id == "resolution" {
+			resolution = field
+			continue
+		}
+		label := field.Name
+		if label == "" {
+			label = id
+		}
+		unsupported = append(unsupported, label)
+	}
+	if len(unsupported) > 0 {
+		sort.Strings(unsupported)
+		return resolution != nil, nil, "Required fields need the CLI or browser: " + strings.Join(unsupported, ", ")
+	}
+	if resolution == nil {
+		return false, nil, ""
+	}
+	if len(resolution.Operations) > 0 && !slices.Contains(resolution.Operations, "set") {
+		return true, nil, "Resolution cannot be set by this transition"
+	}
+	choices := make([]tui.TransitionResolution, 0, len(resolution.AllowedValues))
+	seen := make(map[string]bool, len(resolution.AllowedValues))
+	for _, raw := range resolution.AllowedValues {
+		var value struct {
+			ID   json.Number `json:"id"`
+			Name string      `json:"name"`
+		}
+		if err := json.Unmarshal(raw, &value); err != nil || !validTransitionID(value.ID.String()) || strings.TrimSpace(value.Name) == "" || seen[value.ID.String()] {
+			return true, nil, "Jira returned invalid or ambiguous Resolution choices; no request will be sent"
+		}
+		seen[value.ID.String()] = true
+		choices = append(choices, tui.TransitionResolution{ID: value.ID.String(), Name: value.Name})
+	}
+	if len(choices) == 0 {
+		return true, nil, "Resolution is required but Jira returned no allowed choices"
+	}
+	return true, choices, ""
+}
+
+// validTransitionID accepts only canonical positive decimal Jira identifiers.
+func validTransitionID(id string) bool {
+	number, err := strconv.ParseUint(id, 10, 64)
+	return err == nil && number > 0 && strconv.FormatUint(number, 10) == id
+}
+
+// submitIssueTransition rechecks the exact selected action and resolution against
+// fresh metadata before issuing one POST. Transport errors are never retried.
+func submitIssueTransition(client *jira.Client, key, transitionID, resolutionID string) error {
+	options, err := issueTransitionOptions(client, key)
+	if err != nil {
+		return fmt.Errorf("transition preflight failed; no request sent: %w", err)
+	}
+	var selected *tui.DetailTransition
+	for index := range options {
+		if options[index].ID != transitionID {
+			continue
+		}
+		if selected != nil {
+			return fmt.Errorf("transition %s is ambiguous; no request sent", transitionID)
+		}
+		selected = &options[index]
+	}
+	if selected == nil {
+		return fmt.Errorf("transition %q is no longer available for %s; no request sent", transitionID, key)
+	}
+	if selected.Unavailable != "" {
+		return fmt.Errorf("cannot transition %s; no request sent: %s", key, selected.Unavailable)
+	}
+	request := &jira.TransitionRequest{Transition: &jira.TransitionRequestData{ID: selected.ID, Name: selected.Name}}
+	if selected.ResolutionRequired {
+		if !slices.ContainsFunc(selected.Resolutions, func(choice tui.TransitionResolution) bool { return choice.ID == resolutionID }) {
+			return fmt.Errorf("select an allowed Resolution for %s; no request sent", key)
+		}
+		request.Fields = &jira.TransitionRequestFields{Resolution: &jira.TransitionResolution{ID: resolutionID}}
+	} else if resolutionID != "" {
+		return fmt.Errorf("resolution was not requested by this transition; no request sent")
+	}
+	if _, err := client.Transition(key, request); err != nil {
+		return fmt.Errorf("transition %s on %s not confirmed; check issue status before retrying: %w", selected.ID, key, err)
+	}
+	return nil
 }
 
 // Render renders the view.

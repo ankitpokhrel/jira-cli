@@ -88,9 +88,7 @@ func move(cmd *cobra.Command, args []string) {
 			}{Name: mc.params.assignee}
 		}
 		if mc.params.resolution != "" {
-			trFieldsReq.Resolution = &struct {
-				Name string `json:"name"`
-			}{Name: mc.params.resolution}
+			trFieldsReq.Resolution = &jira.TransitionResolution{Name: mc.params.resolution}
 		}
 		if mc.params.comment != "" {
 			trUpdateReq.Comment = []struct {

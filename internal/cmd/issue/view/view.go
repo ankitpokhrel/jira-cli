@@ -21,13 +21,19 @@ const (
 	helpText = `View displays contents of an issue.
 
 On an interactive terminal, opens the in-app detail screen: c composes a top-level
-comment, r chooses a native thread to reply to, / opens another ticket, CtrlR/F5
+comment, r chooses a native thread to reply to, s shows all available transitions,
+/ opens another ticket, CtrlR/F5
 reloads, Esc goes back through opened tickets, and q exits. Once history is empty,
 Esc exits too. A bare number in the / prompt uses the current ticket's project.
 Comments and replies are sent only after explicit Post. These controls
 match the issue list's v details; no external pager is used in this mode.
 --plain, --raw, and redirected output stay non-interactive. HTTP diagnostics from
 --debug are suppressed in fullscreen mode.
+
+In the transition picker, arrows choose and Enter applies the exact selected action.
+Required Resolution prompts for an allowed choice; other unsupported required fields
+are explained without sending a transition. Esc/CtrlC cancels the picker.
+Transitions follow Jira's workflow and permissions and do not require --comment-threads.
 
 Experimental --comment-threads reads native threads on Jira Cloud using API-token
 Basic auth. Server/local installations and other authentication types are unsupported.

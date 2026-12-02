@@ -284,6 +284,12 @@ func (c *Client) DeleteV2(ctx context.Context, path string, headers Header) (*ht
 }
 
 func (c *Client) request(ctx context.Context, method, endpoint string, body []byte, headers Header) (*http.Response, error) {
+	return c.requestWithPolicy(ctx, method, endpoint, body, headers, false)
+}
+
+// requestWithPolicy shares authentication, transport, and debug handling. A single
+// attempt disables redirects and replayable bodies without changing other endpoints.
+func (c *Client) requestWithPolicy(ctx context.Context, method, endpoint string, body []byte, headers Header, singleAttempt bool) (*http.Response, error) {
 	var (
 		req *http.Request
 		res *http.Response
@@ -305,15 +311,14 @@ func (c *Client) request(ctx context.Context, method, endpoint string, body []by
 		req.Header.Set(k, v)
 	}
 
-	// Set default auth type to `basic`.
-	if c.authType == nil {
-		basic := AuthTypeBasic
-		c.authType = &basic
+	// Resolve the default without mutating clients shared by concurrent workers.
+	authType := AuthTypeBasic
+	if c.authType != nil {
+		authType = *c.authType
 	}
 
-	// When need to compare using `String()` here, it is used to handle cases where the
-	// authentication type might be empty, ensuring it defaults to the appropriate value.
-	switch c.authType.String() {
+	// String also defaults an explicitly empty authentication type to Basic.
+	switch authType.String() {
 	case string(AuthTypeMTLS):
 		if c.token != "" {
 			req.Header.Add("Authorization", "Bearer "+c.token)
@@ -325,6 +330,12 @@ func (c *Client) request(ctx context.Context, method, endpoint string, body []by
 	}
 
 	httpClient := &http.Client{Transport: c.transport}
+	if singleAttempt {
+		req.GetBody = nil
+		httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		}
+	}
 
 	return httpClient.Do(req.WithContext(ctx))
 }

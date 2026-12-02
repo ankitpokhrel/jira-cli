@@ -253,6 +253,21 @@ func (t *Table) Paint(data TableData) error {
 	return t.screen.Paint(t.painter)
 }
 
+// UpdateCell updates data and the existing rendered cell on the UI loop without
+// replacing its style, selection, or scroll context. Invalid indices are ignored.
+func (t *Table) UpdateCell(row, col int, value string) {
+	if row < 0 || row >= len(t.data) || col < 0 || col >= len(t.data[row]) ||
+		t.view == nil || row >= t.view.GetRowCount() || col >= t.view.GetColumnCount() {
+		return
+	}
+	t.data[row][col] = value
+	text := pad(value, t.colPad)
+	if row == 0 {
+		text = " " + value
+	}
+	t.view.GetCell(row, col).SetText(text)
+}
+
 // render expects a header in row zero and binds selection callbacks to the same
 // data snapshot used to populate the cells.
 func (t *Table) render(data TableData) {

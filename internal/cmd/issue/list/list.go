@@ -35,6 +35,9 @@ In the in-app details opened with v, press / to view another ticket by key, or e
 a number for the current ticket's project. Esc/CtrlC cancels the prompt. Switching
 tickets preserves the underlying list. Esc goes back through opened tickets, then
 returns to the list when history is empty; q returns directly to the list.
+Press s in details to show all available workflow transitions. Use arrow keys and
+Enter to apply one; choose a Resolution if required. Esc/CtrlC cancels the picker.
+Other unsupported required fields are explained without sending a transition.
 
 Experimental --comment-threads reads native threads in in-app issue details on Jira
 Cloud using API-token Basic auth. Server/local installations and other authentication

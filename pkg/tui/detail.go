@@ -27,6 +27,8 @@ type ReplyTarget struct {
 type DetailContent struct {
 	// Text may contain ANSI styling; tview markup is treated as literal text.
 	Text string
+	// Status is the canonical status from the same detail read.
+	Status string
 	// ReplyTargets lists root threads offered to the native reply picker.
 	ReplyTargets []ReplyTarget
 	// ReplyUnavailable overrides ReplyTargets with a reason the picker cannot be used.
@@ -35,6 +37,15 @@ type DetailContent struct {
 
 // DetailView binds a detail page and its actions to one item.
 type DetailView struct {
+	// Key is the stable issue identity; generic views may fall back to Title.
+	Key string
+	// LoadTransitions fetches fresh workflow choices without touching UI primitives.
+	LoadTransitions func() ([]DetailTransition, error)
+	// SubmitTransition returns nil only for a confirmed write.
+	SubmitTransition func(transitionID, resolutionID string) error
+	// OnStatusChange runs on the UI loop after a fresh successful detail read
+	// with a nonempty Status, including navigation but not cached Back.
+	OnStatusChange func(status string)
 	// Title is displayed in the detail page's border.
 	Title string
 	// Load may overlap earlier reloads; it must not mutate UI primitives.
@@ -71,6 +82,10 @@ type detailController struct {
 	history  []detailSnapshot
 	settled  *detailSnapshot
 
+	transition       *transitionPicker
+	transitionNotice string
+	refreshRequired  bool
+
 	picker           *tview.List
 	replyTargets     []ReplyTarget
 	replyUnavailable string
@@ -82,7 +97,7 @@ type detailController struct {
 }
 
 const (
-	detailKeys              = "c: comment · r: reply · /: view ticket · CtrlR/F5: reload · Esc: back · q: list"
+	detailKeys              = "c: comment · r: reply · s: transition · /: view ticket · CtrlR/F5: reload · Esc: back · q: list"
 	composerKeys            = "Enter: newline · ShiftTab: focus buttons\nCtrlS/ShiftEnter: post · Esc/CtrlC: cancel"
 	composerButtonWidth     = 12
 	replyPreviewLimit       = 80
@@ -184,6 +199,15 @@ func (d *detailController) closeCompletions() {
 func captureDetailInterrupts(screen *Screen, current func() *detailController, onInterrupt func()) func() {
 	previous := screen.GetInputCapture()
 	screen.SetInputCapture(func(ev *tcell.EventKey) *tcell.EventKey {
+		if d := current(); d != nil && d.active {
+			if d.transitionPending() {
+				return nil
+			}
+			if ev.Key() == tcell.KeyCtrlC && d.transition != nil {
+				d.closeTransitionPicker()
+				return nil
+			}
+		}
 		if d := current(); ev.Key() == tcell.KeyCtrlC && d != nil && d.active {
 			if d.prompt != nil {
 				d.closeTicketPrompt()
@@ -232,6 +256,9 @@ func (t *Table) openDetail() {
 // captureDetailInput consumes detail actions while passing scrolling keys through;
 // the slash shortcut is active only with detail text focus, not in an editor.
 func (d *detailController) captureDetailInput(ev *tcell.EventKey) *tcell.EventKey {
+	if d.transitionPending() {
+		return nil
+	}
 	switch {
 	case ev.Key() == tcell.KeyEsc:
 		d.back()
@@ -243,6 +270,8 @@ func (d *detailController) captureDetailInput(ev *tcell.EventKey) *tcell.EventKe
 		d.openComposer()
 	case ev.Key() == tcell.KeyRune && ev.Rune() == 'r':
 		d.openReplyPicker()
+	case ev.Key() == tcell.KeyRune && ev.Rune() == 's' && d.text.HasFocus():
+		d.openTransitionPicker()
 	case ev.Key() == tcell.KeyRune && ev.Rune() == '/' && d.text.HasFocus():
 		d.openTicketPrompt()
 	default:
@@ -253,7 +282,7 @@ func (d *detailController) captureDetailInput(ev *tcell.EventKey) *tcell.EventKe
 
 // close invalidates the session before handing focus or shutdown back to its host.
 func (d *detailController) close() {
-	if !d.active {
+	if !d.active || d.transitionPending() {
 		return
 	}
 	if d.composer != nil {
@@ -262,6 +291,7 @@ func (d *detailController) close() {
 		}
 		return
 	}
+	d.closeTransitionPicker()
 	d.closeTicketPrompt()
 	if d.picker != nil {
 		d.closeReplyPicker()
@@ -276,9 +306,10 @@ func (d *detailController) close() {
 // load expires reply selections immediately and applies only the latest worker's
 // result on the UI loop. A reload failure preserves any confirmed-post notice.
 func (d *detailController) load() {
-	if !d.active {
+	if !d.active || d.transitionPending() {
 		return
 	}
+	d.closeTransitionPicker()
 	d.closeTicketPrompt()
 	if d.settled == nil {
 		snapshot := d.captureSnapshot()
@@ -295,10 +326,7 @@ func (d *detailController) load() {
 		c.post.SetDisabled(true)
 		c.status.SetText(replySelectionExpired)
 	}
-	prefix := ""
-	if d.posted != "" {
-		prefix = d.posted + " posted. "
-	}
+	prefix := d.noticePrefix()
 	if d.view.Load == nil {
 		d.settled = nil
 		d.replyUnavailable = "Reply threads unavailable: no detail loader."
@@ -306,19 +334,24 @@ func (d *detailController) load() {
 		return
 	}
 	d.status.SetText(prefix + "Loading...\n" + d.keys)
-	load := d.view.Load
+	view := d.view
 	d.startWorker(func() {
-		content, err := load()
+		content, err := view.Load()
 		d.queueCompletion(func() {
-			if !d.active || d.loadID != loadID {
+			if !d.active || d.loadID != loadID || !strings.EqualFold(detailIdentity(d.view), detailIdentity(view)) {
 				return
 			}
 			d.settled = nil
 			if err != nil {
 				d.replyUnavailable = "Reply threads unavailable: detail load failed. CtrlR/F5: retry."
 				message := "Load failed: "
-				if d.posted != "" {
-					message = d.posted + " posted. Reload failed (do not repost): "
+				switch {
+				case d.transitionNotice == transitionUnconfirmedNotice:
+					message = prefix + "Reload failed (check status before another attempt): "
+				case d.transitionNotice != "":
+					message = prefix + "Reload failed (do not reapply): "
+				case d.posted != "":
+					message = prefix + "Reload failed (do not repost): "
 				}
 				d.status.SetText("CtrlR/F5: retry loading.\n" + message + err.Error())
 				return
@@ -326,7 +359,11 @@ func (d *detailController) load() {
 			// Escape user text first so ANSI-generated tags remain the only styling.
 			d.text.SetText(tview.TranslateANSI(tview.Escape(content.Text))).ScrollToBeginning()
 			d.replyTargets, d.replyUnavailable = replySnapshot(content)
+			d.refreshRequired = false
 			d.status.SetText(prefix + d.keys)
+			if content.Status != "" && view.OnStatusChange != nil {
+				view.OnStatusChange(content.Status)
+			}
 		})
 	})
 }
@@ -371,14 +408,11 @@ func plainReplyText(text string) string {
 // openReplyPicker binds choices to the current load generation so a stale picker
 // cannot open a reply composer after a reload or ticket switch.
 func (d *detailController) openReplyPicker() {
-	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil {
+	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil || d.transition != nil {
 		return
 	}
 	if d.replyUnavailable != "" || len(d.replyTargets) == 0 {
-		message := d.replyUnavailable
-		if d.posted != "" {
-			message = d.posted + " posted. " + message
-		}
+		message := d.noticePrefix() + d.replyUnavailable
 		d.status.SetText(message + "\n" + d.keys)
 		return
 	}
@@ -440,7 +474,7 @@ func (d *detailController) openReplyComposer(rootID string) {
 // openComposer uses the captured top-level comment handler independently of
 // thread selection, keeping the c action distinct from a native reply.
 func (d *detailController) openComposer() {
-	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil {
+	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil || d.transition != nil {
 		return
 	}
 	if d.view.SubmitComment == nil {
@@ -453,7 +487,7 @@ func (d *detailController) openComposer() {
 // showComposer binds a draft to its submit callback and load generation while
 // leaving Enter and Tab available for multiline text instead of form submission.
 func (d *detailController) showComposer(replyID string, submit func(string) error) {
-	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil {
+	if !d.active || d.picker != nil || d.composer != nil || d.prompt != nil || d.transition != nil {
 		return
 	}
 	kind, title := "Comment", "New comment"
@@ -592,6 +626,7 @@ func (d *detailController) submit() {
 			c.draft.SetText("", false)
 			d.closeComposer()
 			d.posted = c.kind
+			d.transitionNotice = ""
 			d.status.SetText(c.kind + " posted. " + d.keys)
 			d.load()
 		})

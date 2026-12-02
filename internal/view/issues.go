@@ -37,6 +37,8 @@ type IssueList struct {
 	Display    DisplayFormat
 	Refresh    tui.RefreshFunc
 	FooterText string
+
+	onStatusChange func(key, status string)
 }
 
 // Render writes CSV or plain output, or starts the interactive issue table with detail actions.
@@ -63,7 +65,22 @@ func (l *IssueList) Render() error {
 		l.FooterText = fmt.Sprintf("Showing %d results for project %q", len(data)-1, l.Project)
 	}
 
-	view := tui.NewTable(
+	var view *tui.Table
+	l.onStatusChange = func(key, status string) {
+		l.updateStatus(key, status)
+		keyColumn, statusColumn := data.GetIndex(fieldKey), data.GetIndex(fieldStatus)
+		if keyColumn < 0 || statusColumn < 0 {
+			return
+		}
+		for row := 1; row < len(data); row++ {
+			if strings.EqualFold(data.Get(row, keyColumn), key) {
+				view.UpdateCell(row, statusColumn, prepareTitle(status))
+			}
+		}
+	}
+	defer func() { l.onStatusChange = nil }()
+
+	view = tui.NewTable(
 		tui.WithTableStyle(l.Display.TableStyle),
 		tui.WithTableFooterText(l.FooterText),
 		tui.WithTableHelpText(issueTableHelpText),
@@ -123,7 +140,24 @@ func (l *IssueList) Render() error {
 // detailView captures the list's current display options without retaining mutable list state in workers.
 func (l *IssueList) detailView(client *jira.Client, key string, newRenderer mdRendererFactory) tui.DetailView {
 	options := IssueOption{NumComments: l.Display.Comments, CommentThreads: l.Display.CommentThreads}
-	return issueDetailView(client, l.Server, key, options, newRenderer)
+	onStatusChange := l.onStatusChange
+	if onStatusChange == nil {
+		onStatusChange = l.updateStatus
+	}
+	return issueDetailView(client, l.Server, key, options, newRenderer, onStatusChange)
+}
+
+// updateStatus changes only existing issue records; navigation outside the list
+// must not insert rows or mistake a transition action name for its destination.
+func (l *IssueList) updateStatus(key, status string) {
+	if status == "" {
+		return
+	}
+	for _, item := range l.Data {
+		if item != nil && strings.EqualFold(item.Key, key) {
+			item.Fields.Status.Name = status
+		}
+	}
 }
 
 // renderPlain renders the issue in plain view.

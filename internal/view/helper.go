@@ -70,6 +70,7 @@ IN ISSUE DETAILS
 * [yellow]/[default] to enter another ticket key (or a number in the current project)
 * [yellow]c[default] to write a top-level multiline comment
 * [yellow]r[default] to choose a displayed native thread and reply
+* [yellow]s[default] to show all available transitions (arrows choose, ENTER applies)
 * [yellow]CTRL + r / F5[default] to reload the ticket
 * [yellow]ESC[default] to return to the previous ticket (or the list when history is empty)
 * [yellow]q[default] to return directly to the list

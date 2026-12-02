@@ -179,6 +179,17 @@ Failed or cancelled lookups and reloads do not add history. Use `CTRL + r` / `F5
 
 `/` remains ordinary text while writing a comment or reply.
 
+#### Transition an issue from details
+
+Press `s` in `jira issue view ISSUE-1` or the issue list's `v` details to fetch **all available workflow transitions** for the current issue and your permissions, including custom actions. Close, Resolve, and Reopen are examples, not a hardcoded list.
+Use the up/down arrows to choose and `ENTER` to apply the selected action. If Resolution is required, choose explicitly from Jira's allowed values first.
+Actions requiring other unsupported fields stay visible; selecting one explains what is needed without sending a transition. Missing field metadata is not treated as permission to guess defaults.
+
+`ESC` / `CTRL + c` cancels the picker without stepping back through ticket history. While a transition is being submitted, duplicate submissions and navigation are locked.
+After success the details reload and the existing list row uses the freshly read status, not the action's label. A failed refresh is reported separately from the confirmed transition; do not reapply it.
+Uncertain outcomes are never retried automatically: check the issue status and fetch fresh options before another attempt. Cached history for a changed issue is invalidated and refreshes when revisited.
+This shortcut does not require `--comment-threads`; the list's existing `m` action remains unchanged. In a comment or reply editor, `s` stays ordinary text.
+
 #### Experimental native comment threads (Jira Cloud)
 
 Native threaded comments are opt-in for standalone issue views and the in-app ticket details opened with `v` from an issue list:
@@ -493,7 +504,7 @@ To transition the selected issue from the TUI, press `m`.
 The `view` command lets you see issue details in a terminal. Atlassian document is roughly converted to Markdown
 and is nicely displayed in the terminal.
 
-On an interactive terminal, the command opens the same in-app details as the issue list's `v` shortcut: `c` composes a comment, `r` selects a native reply thread, `/` opens another ticket, `CTRL + r` / `F5` reloads, `ESC` goes back through opened tickets (exiting when history is empty), and `q` exits directly.
+On an interactive terminal, the command opens the same in-app details as the issue list's `v` shortcut: `c` composes a comment, `r` selects a native reply thread, `s` shows all available workflow transitions, `/` opens another ticket, `CTRL + r` / `F5` reloads, `ESC` goes back through opened tickets (exiting when history is empty), and `q` exits directly.
 Replies require `--comment-threads` and a positive comment limit. Comments and replies are sent only after explicit Post.
 This mode does not use `JIRA_PAGER` or `PAGER`. `--plain`, `--raw`, and redirected output retain their non-interactive behavior.
 

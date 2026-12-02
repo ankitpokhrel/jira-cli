@@ -191,9 +191,28 @@ type Sprint struct {
 
 // Transition holds issue transition info.
 type Transition struct {
-	ID          json.Number `json:"id"`
-	Name        string      `json:"name"`
-	IsAvailable bool        `json:"isAvailable"`
+	ID          json.Number       `json:"id"`
+	Name        string            `json:"name"`
+	IsAvailable bool              `json:"isAvailable"`
+	To          *TransitionStatus `json:"to,omitempty"`
+	// Fields is nil when metadata is unavailable; an empty map means no screen fields.
+	Fields map[string]*TransitionField `json:"fields,omitzero"`
+}
+
+// TransitionStatus identifies the destination, which can differ from the transition name.
+type TransitionStatus struct {
+	ID   json.Number `json:"id"`
+	Name string      `json:"name"`
+}
+
+// TransitionField describes a screen field; null metadata remains a nil map value.
+type TransitionField struct {
+	Required bool   `json:"required"`
+	Name     string `json:"name"`
+	// AllowedValues stays raw because custom fields can use heterogeneous schemas.
+	AllowedValues   []json.RawMessage `json:"allowedValues"`
+	Operations      []string          `json:"operations"`
+	HasDefaultValue bool              `json:"hasDefaultValue"`
 }
 
 // User holds user info.

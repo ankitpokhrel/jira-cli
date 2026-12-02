@@ -26,6 +26,8 @@ type detailSnapshot struct {
 	replyUnavailable string
 	status           string
 	posted           string
+	transitionNotice string
+	refreshRequired  bool
 	row, col         int
 }
 
@@ -35,12 +37,14 @@ func (d *detailController) captureSnapshot() detailSnapshot {
 	snapshot := detailSnapshot{
 		view: d.view, text: d.text.GetText(false), replyTargets: d.replyTargets,
 		replyUnavailable: d.replyUnavailable, status: d.status.GetText(false), posted: d.posted,
+		transitionNotice: d.transitionNotice, refreshRequired: d.refreshRequired,
 	}
 	if d.settled != nil {
 		snapshot = *d.settled
-		if snapshot.posted != d.posted {
+		if snapshot.posted != d.posted || snapshot.transitionNotice != d.transitionNotice {
 			snapshot.posted = d.posted
-			snapshot.status = d.posted + " posted. CtrlR/F5: retry loading.\n" + d.keys
+			snapshot.transitionNotice = d.transitionNotice
+			snapshot.status = d.noticePrefix() + "CtrlR/F5: retry loading.\n" + d.keys
 		}
 	}
 	if snapshot.status == "" {
@@ -62,12 +66,14 @@ func (d *detailController) applySnapshot(snapshot detailSnapshot) {
 	d.replyTargets = append([]ReplyTarget(nil), snapshot.replyTargets...)
 	d.replyUnavailable = snapshot.replyUnavailable
 	d.posted = snapshot.posted
+	d.transitionNotice = snapshot.transitionNotice
+	d.refreshRequired = snapshot.refreshRequired
 	d.status.SetText(snapshot.status)
 }
 
 // back consumes history only from the detail page, never across a child or draft.
 func (d *detailController) back() {
-	if !d.active || d.prompt != nil || d.picker != nil || d.composer != nil {
+	if !d.active || d.prompt != nil || d.picker != nil || d.composer != nil || d.transition != nil {
 		return
 	}
 	if len(d.history) == 0 {
@@ -84,11 +90,16 @@ func (d *detailController) back() {
 	d.loadID++
 	d.applySnapshot(snapshot)
 	d.screen.SetFocus(d.text)
+	if snapshot.refreshRequired {
+		d.load()
+	}
 }
 
 // clearHistory releases descriptors and reply metadata even if a worker outlives
 // its host's event loop.
 func (d *detailController) clearHistory() {
+	d.transition = nil
+	d.painter.RemovePage("transition-picker")
 	clear(d.history)
 	d.history = nil
 	d.settled = nil
@@ -107,7 +118,7 @@ type ticketPrompt struct {
 // openTicketPrompt keeps navigation exclusive with draft editing and thread
 // selection, preserving the current detail page while another ticket is resolved.
 func (d *detailController) openTicketPrompt() {
-	if !d.active || d.prompt != nil || d.composer != nil || d.picker != nil {
+	if !d.active || d.prompt != nil || d.composer != nil || d.picker != nil || d.transition != nil {
 		return
 	}
 	p := &ticketPrompt{
@@ -223,6 +234,9 @@ func (d *detailController) submitTicketPrompt() {
 				view: next, text: text, replyTargets: targets, replyUnavailable: unavailable, status: d.keys,
 			})
 			d.closeTicketPrompt()
+			if content.Status != "" && next.OnStatusChange != nil {
+				next.OnStatusChange(content.Status)
+			}
 		})
 	})
 }
