@@ -9,11 +9,10 @@ import (
 
 	"github.com/ankitpokhrel/jira-cli/api"
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
-	"github.com/ankitpokhrel/jira-cli/pkg/jira/filter/issue"
 	"github.com/ankitpokhrel/jira-cli/pkg/tui"
 )
 
-// DisplayFormat is a issue display type.
+// DisplayFormat controls issue-list output and the comment/thread data loaded for details.
 type DisplayFormat struct {
 	Plain        bool
 	Delimiter    string
@@ -22,9 +21,12 @@ type DisplayFormat struct {
 	NoTruncate   bool
 	Columns      []string
 	FixedColumns uint
-	Comments     uint
-	TableStyle   tui.TableStyle
-	Timezone     string
+	// Comments controls detail loads, not the number of rows in the issue list.
+	Comments uint
+	// CommentThreads counts Comments in root threads and enables native reply actions.
+	CommentThreads bool
+	TableStyle     tui.TableStyle
+	Timezone       string
 }
 
 // IssueList is a list view for issues.
@@ -35,9 +37,11 @@ type IssueList struct {
 	Display    DisplayFormat
 	Refresh    tui.RefreshFunc
 	FooterText string
+
+	onStatusChange func(key, status string)
 }
 
-// Render renders the view.
+// Render writes CSV or plain output, or starts the interactive issue table with detail actions.
 func (l *IssueList) Render() error {
 	// Prioritize CSV format when explicitly requested
 	if l.Display.CSV {
@@ -55,36 +59,34 @@ func (l *IssueList) Render() error {
 		return l.renderPlain(w, delimeter)
 	}
 
-	renderer, err := MDRenderer()
-	if err != nil {
-		return err
-	}
-
+	newRenderer := newMDRendererFactory()
 	data := l.data()
 	if l.FooterText == "" {
 		l.FooterText = fmt.Sprintf("Showing %d results for project %q", len(data)-1, l.Project)
 	}
 
-	view := tui.NewTable(
+	var view *tui.Table
+	l.onStatusChange = func(key, status string) {
+		l.updateStatus(key, status)
+		keyColumn, statusColumn := data.GetIndex(fieldKey), data.GetIndex(fieldStatus)
+		if keyColumn < 0 || statusColumn < 0 {
+			return
+		}
+		for row := 1; row < len(data); row++ {
+			if strings.EqualFold(data.Get(row, keyColumn), key) {
+				view.UpdateCell(row, statusColumn, prepareTitle(status))
+			}
+		}
+	}
+	defer func() { l.onStatusChange = nil }()
+
+	view = tui.NewTable(
 		tui.WithTableStyle(l.Display.TableStyle),
 		tui.WithTableFooterText(l.FooterText),
-		tui.WithTableHelpText(tableHelpText),
+		tui.WithTableHelpText(issueTableHelpText),
 		tui.WithSelectedFunc(navigate(l.Server)),
-		tui.WithViewModeFunc(func(r, c int, _ any) (func() any, func(any) (string, error)) {
-			dataFn := func() any {
-				ci := data.GetIndex(fieldKey)
-				iss, _ := api.ProxyGetIssue(api.DefaultClient(false), data.Get(r, ci), issue.NewNumCommentsFilter(l.Display.Comments))
-				return iss
-			}
-			renderFn := func(i any) (string, error) {
-				iss := Issue{
-					Server:  l.Server,
-					Data:    i.(*jira.Issue),
-					Options: IssueOption{NumComments: l.Display.Comments},
-				}
-				return iss.RenderedOut(renderer)
-			}
-			return dataFn, renderFn
+		tui.WithDetailViewFunc(func(r, _ int, _ any) tui.DetailView {
+			return l.detailView(api.DefaultClient(false), data.Get(r, data.GetIndex(fieldKey)), newRenderer)
 		}),
 		tui.WithCopyFunc(copyURL(l.Server)),
 		tui.WithCopyKeyFunc(copyKey()),
@@ -135,6 +137,29 @@ func (l *IssueList) Render() error {
 	return view.Paint(data)
 }
 
+// detailView captures the list's current display options without retaining mutable list state in workers.
+func (l *IssueList) detailView(client *jira.Client, key string, newRenderer mdRendererFactory) tui.DetailView {
+	options := IssueOption{NumComments: l.Display.Comments, CommentThreads: l.Display.CommentThreads}
+	onStatusChange := l.onStatusChange
+	if onStatusChange == nil {
+		onStatusChange = l.updateStatus
+	}
+	return issueDetailView(client, l.Server, key, options, newRenderer, onStatusChange)
+}
+
+// updateStatus changes only existing issue records; navigation outside the list
+// must not insert rows or mistake a transition action name for its destination.
+func (l *IssueList) updateStatus(key, status string) {
+	if status == "" {
+		return
+	}
+	for _, item := range l.Data {
+		if item != nil && strings.EqualFold(item.Key, key) {
+			item.Fields.Status.Name = status
+		}
+	}
+}
+
 // renderPlain renders the issue in plain view.
 func (l *IssueList) renderPlain(w io.Writer, delimeter string) error {
 	return renderPlain(w, l.data(), delimeter)
@@ -145,6 +170,8 @@ func (l *IssueList) renderCSV(w io.Writer) error {
 	return renderCSV(w, l.data())
 }
 
+// validColumnsMap provides the canonical uppercase names used to discard unknown
+// column requests before constructing rows.
 func (*IssueList) validColumnsMap() map[string]struct{} {
 	columns := ValidIssueColumns()
 	out := make(map[string]struct{}, len(columns))
@@ -156,6 +183,8 @@ func (*IssueList) validColumnsMap() map[string]struct{} {
 	return out
 }
 
+// header preserves requested column order while ensuring KEY remains available
+// for row actions; only default truncated plain output uses the short column set.
 func (l *IssueList) header() []string {
 	if len(l.Display.Columns) == 0 {
 		validColumns := ValidIssueColumns()
@@ -190,6 +219,8 @@ func (l *IssueList) header() []string {
 	return headers
 }
 
+// data always retains the header row for TUI column lookup; header suppression
+// applies only to plain-text and CSV output.
 func (l *IssueList) data() tui.TableData {
 	var data tui.TableData
 
@@ -204,6 +235,8 @@ func (l *IssueList) data() tui.TableData {
 	return data
 }
 
+// assignColumns expects validated column names in display order; summaries are
+// escaped for tview and dates use the requested timezone before output rendering.
 func (l *IssueList) assignColumns(columns []string, issue *jira.Issue) []string {
 	var bucket []string
 

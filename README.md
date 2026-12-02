@@ -162,6 +162,92 @@ The lists are displayed in an interactive UI by default.
 - Press `q` / `ESC` / `CTRL + c` to quit.
 - Press `?` to open the help window.
 
+#### Open another ticket from details
+
+In `jira issue view ISSUE-1` or the in-app ticket details opened with `v`, press `/` to answer **Which ticket would you like to view?**
+Enter a full key such as `ISSUE-123`, or a positive number to use the currently viewed ticket's project, then press `ENTER`.
+Keys are case-insensitive; surrounding spaces are ignored. Full keys can open tickets in another project or outside the current list.
+Ticket keys and numbers are supported, not URLs or full-text/JQL searches; leading zeros are rejected.
+
+The new ticket opens in the same TUI with the existing comment/thread settings. Its title, content, comment/reply actions, and reply targets switch together only after loading succeeds.
+A failed lookup leaves the current ticket intact and the prompt editable. `ESC` / `CTRL + c` cancels the prompt, including a pending lookup, without closing the detail view.
+Cancelled or superseded results cannot replace the active ticket. The underlying list selection and scroll position are preserved.
+`ESC` from details goes back through successfully opened tickets, restoring their last loaded content, scroll position, and actions without fetching again.
+For example, after `v`, `/issue1`, `/issue2`, `/issue3`, pressing `ESC` returns to issue2; further presses return to issue1 and the original issue.
+When history is empty, `ESC` returns to the list or exits standalone `jira issue view`. `q` returns to the list or exits immediately, regardless of history.
+Failed or cancelled lookups and reloads do not add history. Use `CTRL + r` / `F5` to refresh a restored ticket.
+
+`/` remains ordinary text while writing a comment or reply.
+
+#### Transition an issue from details
+
+Press `s` in `jira issue view ISSUE-1` or the issue list's `v` details to fetch **all available workflow transitions** for the current issue and your permissions, including custom actions. Close, Resolve, and Reopen are examples, not a hardcoded list.
+Use the up/down arrows to choose and `ENTER` to apply the selected action. If Resolution is required, choose explicitly from Jira's allowed values first.
+Actions requiring other unsupported fields stay visible; selecting one explains what is needed without sending a transition. Missing field metadata is not treated as permission to guess defaults.
+
+`ESC` / `CTRL + c` cancels the picker without stepping back through ticket history. While a transition is being submitted, duplicate submissions and navigation are locked.
+After success the details reload and the existing list row uses the freshly read status, not the action's label. A failed refresh is reported separately from the confirmed transition; do not reapply it.
+Uncertain outcomes are never retried automatically: check the issue status and fetch fresh options before another attempt. Cached history for a changed issue is invalidated and refreshes when revisited.
+This shortcut does not require `--comment-threads`; the list's existing `m` action remains unchanged. In a comment or reply editor, `s` stays ordinary text.
+
+#### Experimental native comment threads (Jira Cloud)
+
+Native threaded comments are opt-in for standalone issue views and the in-app ticket details opened with `v` from an issue list:
+
+```sh
+jira issue list --comment-threads --comments 5
+jira issue view ISSUE-1 --comment-threads --comments 5
+```
+
+With `--comment-threads`, `--comments N` shows **N complete root threads and all their replies**, not N individual comments.
+Roots are newest-first; replies within each thread are oldest-first. `--comments 0` hides comments and skips fetching threads.
+Without the flag, the existing flat-comment behavior is unchanged. Plain/CSV issue-list tables are unaffected; `--raw` cannot be combined with `--comment-threads`.
+
+Thread display uses read-only native GraphQL private persisted operations, which may change without notice.
+Initially, only Jira Cloud with API-token Basic auth is verified and supported; Jira Server/local installations and other authentication types return a clear error.
+It uses the same configured credentials as other commands, without HAR files or browser cookies.
+If thread retrieval or relationship coverage fails, the command displays an error rather than guessing native parent/reply relationships or falling back to flat comments.
+The `c` comment composer still posts a **top-level comment**. In the in-app ticket details, `r` selects a thread for a native reply.
+
+#### Reply to a thread
+
+With `--comment-threads` and a positive `--comments` limit, press `r` in `jira issue view ISSUE-1` or the ticket details opened with `v`.
+Choose one of the displayed root threads using the arrow keys and `ENTER`, then write your reply in the existing multiline editor.
+The picker shows the thread ID, author, timestamp, and a short preview; the reply editor identifies the selected thread and issue.
+`CTRL + s`, supported `SHIFT + ENTER`, or **Post** sends the reply. `TAB` still inserts text, `SHIFT + TAB` focuses Post, and `ESC` / `CTRL + c` cancels safely.
+Cancelling the picker returns to the same detail position in either entry point.
+
+Reply posting uses a separate experimental mutation only after you explicitly submit the draft. It never falls back to a new top-level comment.
+Initially, replies are limited to unrestricted threads in Software/Business projects; restricted, internal, service-management, or unknown contexts are rejected before writing.
+Reply drafts are converted to ADF, preserving line breaks, tabs, and common Markdown such as emphasis, links, lists, quotes, code blocks, and basic tables.
+Unsupported formatting, including HTML, images, and some complex nesting, is rejected without sending rather than silently discarded. Reply links must use HTTP, HTTPS, or mailto.
+A reply draft is limited to 256 KiB of Markdown source; Jira may impose a tighter limit.
+
+Successful posting requires Jira to return a new comment ID and a read-back to confirm its parent thread and visibility.
+If posting or confirmation has an uncertain outcome, the draft and target are retained: check the thread before retrying, because the reply may already exist.
+Replies are never retried automatically. A confirmed reply followed by a failed detail reload is reported as posted; do not repost it.
+
+#### Comment from ticket details
+
+Run `jira issue view ISSUE-1`, or press `v` in `jira issue list`, then press `c` to write a comment inside the terminal UI.
+The ticket list's `c` shortcut still copies the issue URL. Explorer views continue to use the configured pager.
+
+- In ticket details, use arrow keys or Page Up / Page Down to scroll and `CTRL + r` / `F5` to reload. `ESC` returns to the previous ticket; with no history, it exits a standalone view or returns to the same list position. `q` exits or returns to the list directly.
+- In the comment editor, `ENTER` inserts a newline; multiline paste is supported.
+- Press `TAB` in the editor to insert a tab character. `SHIFT + TAB` moves focus backward; from the editor it focuses **Post**, and `ENTER` activates the focused button. `CTRL + s` posts directly.
+- Press `ESC`, `CTRL + c`, or **Cancel** to return to the ticket. A nonempty draft requires confirmation before it is discarded.
+- Comments use the same Markdown conversion and default visibility as `jira issue comment add` without `--internal`.
+- While posting, the draft is locked to prevent duplicate submission. A failed post retains the draft for an explicit retry. If posting succeeds but reloading fails, the UI reports that the comment was posted; do not repost it.
+
+Many terminals send the same bytes for `ENTER` and `SHIFT + ENTER`; the application cannot distinguish those keys in that case.
+You can optionally configure your terminal to send Ctrl-S (the literal byte `0x13`) for Shift+Enter without changing ordinary Enter:
+
+- **Ghostty:** add `keybind = shift+enter=text:\x13` to your [Ghostty configuration](https://ghostty.org/docs/config/keybind).
+- **iTerm2:** in **Settings > Profiles > Keys > Key Mappings**, add **Shift+Enter**, select **Send Hex Code**, and enter `0x13`. See [iTerm2 key mappings](https://iterm2.com/documentation-preferences-profiles-keys.html). Do not use **Send Text** with the printable characters `\x13`.
+- **macOS Terminal:** use `CTRL + s` or **Post**; Apple's documented keyboard settings do not establish a supported Shift+Enter-to-`0x13` mapping.
+
+These optional mappings apply to other programs in the same terminal profile too. JiraCLI does not change your terminal settings.
+
 ### Resources
 - [FAQs](https://github.com/ankitpokhrel/jira-cli/discussions/categories/faqs)
 - [Introduction and Motivation](https://medium.com/@ankitpokhrel/introducing-jira-cli-the-missing-command-line-tool-for-atlassian-jira-fe44982cc1de)
@@ -418,7 +504,9 @@ To transition the selected issue from the TUI, press `m`.
 The `view` command lets you see issue details in a terminal. Atlassian document is roughly converted to Markdown
 and is nicely displayed in the terminal.
 
-The command uses `less` as a pager by default. To set your own pager, see https://github.com/ankitpokhrel/jira-cli/discussions/569.
+On an interactive terminal, the command opens the same in-app details as the issue list's `v` shortcut: `c` composes a comment, `r` selects a native reply thread, `s` shows all available workflow transitions, `/` opens another ticket, `CTRL + r` / `F5` reloads, `ESC` goes back through opened tickets (exiting when history is empty), and `q` exits directly.
+Replies require `--comment-threads` and a positive comment limit. Comments and replies are sent only after explicit Post.
+This mode does not use `JIRA_PAGER` or `PAGER`. `--plain`, `--raw`, and redirected output retain their non-interactive behavior.
 
 ```sh
 $ jira issue view ISSUE-1
