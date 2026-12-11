@@ -83,6 +83,9 @@ Follow the [installation guide](https://github.com/ankitpokhrel/jira-cli/wiki/In
 
 ## Getting started
 
+If you use a `.netrc` file, set `machine` to your Jira server's hostname (including the port if specified), without the scheme or path.
+For example, for `https://example.atlassian.net`, use `machine example.atlassian.net`.
+
 #### Cloud server
 
 1. [Get a Jira API token](https://id.atlassian.com/manage-profile/security/api-tokens) and export it to your shell as
