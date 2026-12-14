@@ -1,7 +1,6 @@
 package md
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -113,21 +112,24 @@ func TestToJiraMDSeparatesParagraphFromFollowingBlock(t *testing.T) {
 	tests := []struct {
 		name     string
 		markdown string
-		prefix   string
+		want     string
 	}{
-		{"list", "Intro.\n\n- a\n- b", "Intro.\n\n* a\n* b"},
-		{"heading", "Intro.\n\n## H\n\ntext", "Intro.\n\nh2. H\ntext"},
-		{"horizontal rule", "Intro.\n\n***", "Intro.\n\n----"},
-		{"second paragraph", "P1\n\nP2\n\n- a", "P1\n\nP2\n\n* a"},
-		{"quote", "Intro.\n\n> quote", "Intro.\n\n{quote}\nquote"},
-		{"code", "Intro.\n\n```go\nx\n```", "Intro.\n\n{code:language=go}"},
-		{"table", "Intro.\n\n| a | b |\n|---|---|\n| 1 | 2 |", "Intro.\n\n||a||b||"},
-		{"existing inline formatting", "Intro **bold**\n\n- a", "Intro *bold*\n\n* a"},
+		{"list", "Intro.\n\n- a\n- b", "Intro.\n\n* a\n* b\n\n"},
+		{"heading", "Intro.\n\n## H\n\ntext", "Intro.\n\nh2. H\ntext\n\n"},
+		{"horizontal rule", "Intro.\n\n***", "Intro.\n\n----\n"},
+		{"second paragraph", "P1\n\nP2\n\n- a", "P1\n\nP2\n\n* a\n\n"},
+		{"quote", "Intro.\n\n> quote", "Intro.\n\n{quote}\nquote\n\n{quote}\n\n"},
+		{"code", "Intro.\n\n```go\nx\n```", "Intro.\n\n{code:language=go}\nx\n{code}\n\n"},
+		{"table", "Intro.\n\n| a | b |\n|---|---|\n| 1 | 2 |", "Intro.\n\n||a||b||\n|1|2|\n\n"},
+		{"existing inline formatting", "Intro **bold**\n\n- a", "Intro *bold*\n\n* a\n\n"},
+		{"loose list", "Intro.\n\n- a\n\n- b", "Intro.\n\n* a\n* b\n\n"},
+		{"paragraph in quote", "> Intro.\n\n- a", "{quote}\nIntro.\n\n{quote}\n\n* a\n\n"},
+		{"ignored HTML", "Intro.\n\n<div></div>\n\n- a", "Intro.\n\n* a\n\n"},
+		{"wiki heading then ordered list", "h3. Intro\n\n1. a\n2. b", "h3. Intro\n\n# a\n# b\n\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ToJiraMD(tt.markdown)
-			assert.True(t, strings.HasPrefix(got, tt.prefix), "%q", got)
+			assert.Equal(t, tt.want, ToJiraMD(tt.markdown))
 		})
 	}
 }

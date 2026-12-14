@@ -26,8 +26,11 @@ func ToJiraMD(md string) string {
 			paragraphStart = before
 		}
 		status := renderer.RenderNode(&rendered, node, entering)
-		// The renderer forgets that it wrote plain text before the first
-		// markup node, so it can omit the separator after a paragraph.
+		// blackfriday-confluence's cr() only writes a newline after out()
+		// has written markup. Plain text through esc() doesn't count, so
+		// the first block can run into the paragraph before it. Remove
+		// this workaround when the renderer is fixed upstream.
+		// See https://github.com/ankitpokhrel/jira-cli/issues/1040.
 		if node.Type == bf.Paragraph && !entering && node.Next != nil &&
 			node.Parent.Type != bf.Item && before > paragraphStart && rendered.Len() == before {
 			rendered.WriteString("\n\n")
