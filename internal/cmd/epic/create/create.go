@@ -117,10 +117,12 @@ func create(cmd *cobra.Command, _ []string) {
 		}
 		cr.ForProjectType(projectType)
 		cr.ForInstallationType(installation)
-		if configuredCustomFields, err := cmdcommon.GetConfiguredCustomFields(); err == nil {
-			cmdcommon.ValidateCustomFields(cr.CustomFields, configuredCustomFields)
-			cr.WithCustomFields(configuredCustomFields)
+		customFields, err := cmdcommon.GetCustomFields(client, cr.CustomFields)
+		if err != nil {
+			return "", err
 		}
+		cmdcommon.ValidateCustomFields(cr.CustomFields, customFields)
+		cr.WithCustomFields(customFields)
 
 		resp, err := client.CreateV2(&cr)
 		if err != nil {

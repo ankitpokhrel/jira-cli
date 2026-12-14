@@ -40,17 +40,16 @@ When `XDG_CONFIG_HOME` is unset, it is:
 ~/.config/.jira/.config.yml
 ```
 
-The configuration file can be used as a data source. It contains the configured project, issue types, and custom field definitions. In particular, inspect
-`issue.types` and `issue.fields.custom` before constructing `create`, `edit`, or `--custom` commands.
+The configuration file can be used as a data source. It contains the configured project and issue types. In particular, inspect `issue.types` before
+constructing `create` or `edit` commands.
 
 Use `--config/-c` or `JIRA_CONFIG_FILE` to select another configuration file.
 
 This metadata is created during `jira init` and, over time, can become out of sync with Jira. Refreshing the configuration with `jira init` changes local
 configuration. NEVER do it without obtaining explicit confirmation first.
 
-For custom fields, use `--custom key=value`. The key is derived from the configured field name in lowercase with words separated by hyphens (for example,
-`Story Points` becomes `story-points`). The expected value format depends on the field type; array values are comma-separated. Only use fields present in the
-configuration, and inspect their schema rather than guessing the format.
+For custom fields, use `--custom key=value`. The key is the Jira field name in lowercase with words separated by hyphens (for example, `Story Points`
+becomes `story-points`). The expected value format depends on the field type; array values are comma-separated.
 
 Do not guess a field name, ID, allowed value, or issue type when it is missing or inconsistent. Instead, use another authorized source of truth, such as the Jira
 UI or API. Some error messages contain relevant data; for instance, when `jira issue move` fails due to an invalid transition state, it lists available

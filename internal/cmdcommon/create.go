@@ -1,6 +1,7 @@
 package cmdcommon
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/AlecAivazis/survey/v2"
@@ -227,42 +228,54 @@ func GetUserKeyForConfiguredInstallation(user *jira.User) string {
 	return user.AccountID
 }
 
-// GetConfiguredCustomFields returns the custom fields configured by the user.
-func GetConfiguredCustomFields() ([]jira.IssueTypeField, error) {
-	var configuredFields []jira.IssueTypeField
+// GetCustomFields returns the custom fields of the Jira instance, or nothing if
+// no custom fields are requested.
+func GetCustomFields(client *jira.Client, fields map[string]string) ([]jira.IssueTypeField, error) {
+	if len(fields) == 0 {
+		return nil, nil
+	}
 
-	err := viper.UnmarshalKey("issue.fields.custom", &configuredFields)
+	instanceFields, err := client.GetField()
 	if err != nil {
 		return nil, err
 	}
 
-	return configuredFields, nil
+	customFields := make([]jira.IssueTypeField, 0, len(instanceFields))
+	for _, field := range instanceFields {
+		if !field.Custom || field.Name == jira.EpicFieldName || field.Name == jira.EpicFieldLink {
+			continue
+		}
+
+		customField := jira.IssueTypeField{Name: field.Name, Key: field.ID}
+		customField.Schema.DataType = field.Schema.DataType
+		customField.Schema.Items = field.Schema.Items
+		customFields = append(customFields, customField)
+	}
+
+	return customFields, nil
 }
 
 // ValidateCustomFields validates custom fields.
 // TODO: Fail with error instead of warning in future release.
-func ValidateCustomFields(fields map[string]string, configuredFields []jira.IssueTypeField) {
-	if len(fields) == 0 {
-		return
+func ValidateCustomFields(fields map[string]string, customFields []jira.IssueTypeField) {
+	identifiers := make(map[string]struct{}, len(customFields))
+	for _, field := range customFields {
+		identifier := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(field.Name)), " ", "-")
+		identifiers[identifier] = struct{}{}
 	}
 
-	fieldsMap := make(map[string]string)
-	for _, configured := range configuredFields {
-		identifier := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(configured.Name)), " ", "-")
-		fieldsMap[identifier] = configured.Name
-	}
-
-	invalidCustomFields := make([]string, 0, len(fields))
+	invalidCustomFields := make([]string, 0)
 	for key := range fields {
-		if _, ok := fieldsMap[key]; !ok {
+		if _, ok := identifiers[strings.ToLower(key)]; !ok {
 			invalidCustomFields = append(invalidCustomFields, key)
 		}
 	}
+	sort.Strings(invalidCustomFields)
 
 	if len(invalidCustomFields) > 0 {
 		cmdutil.Warn(`
-Some custom fields are not configured and will be ignored. This will fail with error in the future release.
-Please make sure that the passed custom fields are valid and configured accordingly in the config file.
+Some custom fields do not exist and will be ignored. This will fail with error in the future release.
+Please make sure that the passed custom fields are valid.
 Invalid custom fields used in the command: %s`,
 			strings.Join(invalidCustomFields, ", "),
 		)
