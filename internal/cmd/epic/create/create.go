@@ -121,7 +121,9 @@ func create(cmd *cobra.Command, _ []string) {
 		if err != nil {
 			return "", err
 		}
-		cmdcommon.ValidateCustomFields(cr.CustomFields, customFields)
+		if err := cmdcommon.ValidateCustomFields(cr.CustomFields, customFields); err != nil {
+			return "", err
+		}
 		cr.WithCustomFields(customFields)
 
 		resp, err := client.CreateV2(&cr)

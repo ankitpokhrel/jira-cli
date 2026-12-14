@@ -1,6 +1,7 @@
 package cmdcommon
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -255,22 +256,31 @@ func GetCustomFields(client *jira.Client, fields map[string]string) ([]jira.Issu
 	return customFields, nil
 }
 
-// ValidateCustomFields validates custom fields.
+// ValidateCustomFields warns about custom fields that do not exist and fails
+// on custom fields that match more than one field.
 // TODO: Fail with error instead of warning in future release.
-func ValidateCustomFields(fields map[string]string, customFields []jira.IssueTypeField) {
-	identifiers := make(map[string]struct{}, len(customFields))
-	for _, field := range customFields {
-		identifier := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(field.Name)), " ", "-")
-		identifiers[identifier] = struct{}{}
-	}
-
+func ValidateCustomFields(fields map[string]string, customFields []jira.IssueTypeField) error {
 	invalidCustomFields := make([]string, 0)
+	ambiguousCustomFields := make([]string, 0)
+
 	for key := range fields {
-		if _, ok := identifiers[strings.ToLower(key)]; !ok {
+		matches := make([]string, 0, 1)
+		for _, field := range customFields {
+			if field.Matches(key) {
+				matches = append(matches, fmt.Sprintf("%s (%s)", field.Key, field.Name))
+			}
+		}
+
+		switch len(matches) {
+		case 0:
 			invalidCustomFields = append(invalidCustomFields, key)
+		case 1:
+		default:
+			ambiguousCustomFields = append(ambiguousCustomFields, fmt.Sprintf("%s: %s", key, strings.Join(matches, ", ")))
 		}
 	}
 	sort.Strings(invalidCustomFields)
+	sort.Strings(ambiguousCustomFields)
 
 	if len(invalidCustomFields) > 0 {
 		cmdutil.Warn(`
@@ -280,4 +290,13 @@ Invalid custom fields used in the command: %s`,
 			strings.Join(invalidCustomFields, ", "),
 		)
 	}
+
+	if len(ambiguousCustomFields) > 0 {
+		return fmt.Errorf(
+			"some custom fields match more than one field, pass the field ID instead:\n%s",
+			strings.Join(ambiguousCustomFields, "\n"),
+		)
+	}
+
+	return nil
 }

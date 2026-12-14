@@ -75,3 +75,18 @@ func TestGetCustomFieldsFetchError(t *testing.T) {
 	assert.Nil(t, fields)
 	assert.Equal(t, int32(1), calls.Load())
 }
+
+func TestValidateCustomFields(t *testing.T) {
+	fields := []jira.IssueTypeField{
+		{Name: "Change Type", Key: "customfield_11020"},
+		{Name: "Change type", Key: "customfield_10005"},
+		{Name: "Story Points", Key: "customfield_10001"},
+	}
+
+	assert.NoError(t, ValidateCustomFields(map[string]string{"story-points": "5", "customfield_10005": "Bug"}, fields))
+	assert.NoError(t, ValidateCustomFields(map[string]string{"unknown": "x"}, fields))
+
+	err := ValidateCustomFields(map[string]string{"change-type": "Bug"}, fields)
+	assert.EqualError(t, err, "some custom fields match more than one field, pass the field ID instead:\n"+
+		"change-type: customfield_11020 (Change Type), customfield_10005 (Change type)")
+}

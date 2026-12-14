@@ -163,7 +163,9 @@ func edit(cmd *cobra.Command, args []string) {
 		if err != nil {
 			return err
 		}
-		cmdcommon.ValidateCustomFields(edr.CustomFields, customFields)
+		if err := cmdcommon.ValidateCustomFields(edr.CustomFields, customFields); err != nil {
+			return err
+		}
 		edr.WithCustomFields(customFields)
 
 		return client.Edit(params.issueKey, &edr)

@@ -49,7 +49,8 @@ This metadata is created during `jira init` and, over time, can become out of sy
 configuration. NEVER do it without obtaining explicit confirmation first.
 
 For custom fields, use `--custom key=value`. The key is the Jira field name in lowercase with words separated by hyphens (for example, `Story Points`
-becomes `story-points`). The expected value format depends on the field type; array values are comma-separated.
+becomes `story-points`), or the field ID (for example, `customfield_10041`). Use the field ID when two fields share a name. The expected value format depends
+on the field type; array values are comma-separated.
 
 Do not guess a field name, ID, allowed value, or issue type when it is missing or inconsistent. Instead, use another authorized source of truth, such as the Jira
 UI or API. Some error messages contain relevant data; for instance, when `jira issue move` fails due to an invalid transition state, it lists available
