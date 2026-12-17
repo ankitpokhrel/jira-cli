@@ -68,3 +68,37 @@ func TestReleases(t *testing.T) {
 	_, err = client.Release("1000")
 	assert.Error(t, &ErrUnexpectedResponse{}, err)
 }
+
+func TestReleaseRaw(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"release with date", http.StatusOK, `[{"id":"1000","name":"2.3.0","releaseDate":"2026-12-15"}]`},
+		{"no releases", http.StatusOK, `[]`},
+		{"forbidden", http.StatusForbidden, `{"errorMessages":["Forbidden"]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "/rest/api/3/project/DEMO/versions", r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			client := NewClient(Config{Server: server.URL}, WithTimeout(3*time.Second))
+			got, err := client.ReleaseRaw("DEMO")
+			if tc.status != http.StatusOK {
+				assert.Error(t, err)
+				assert.Empty(t, got)
+
+				return
+			}
+			assert.NoError(t, err)
+			assert.Equal(t, tc.body, string(got))
+		})
+	}
+}

@@ -683,6 +683,9 @@ $ jira release list
 # List releases for specific project
 $ jira release list --project 1000
 $ jira release list --project KEY
+
+# Print project versions as JSON, including fields not shown in the table
+$ jira release list --project KEY --raw
 ```
 
 ### Other commands
