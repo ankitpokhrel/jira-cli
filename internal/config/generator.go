@@ -44,16 +44,6 @@ type projectConf struct {
 	Type string `json:"type"`
 }
 
-// issueTypeFieldConf is a trimmed down version of jira.IssueTypeField.
-type issueTypeFieldConf struct {
-	Name   string `yaml:"name"`
-	Key    string `yaml:"key"`
-	Schema struct {
-		DataType string `yaml:"datatype"`
-		Items    string `yaml:"items,omitempty"`
-	}
-}
-
 // JiraCLIMTLSConfig is an authtype specific config.
 type JiraCLIMTLSConfig struct {
 	CaCert     string
@@ -83,14 +73,13 @@ type JiraCLIConfigGenerator struct {
 		version      struct {
 			major, minor, patch int
 		}
-		login        string
-		authType     jira.AuthType
-		project      *projectConf
-		board        *jira.Board
-		epic         *jira.Epic
-		issueTypes   []*jira.IssueType
-		customFields []*issueTypeFieldConf
-		mtls         struct {
+		login      string
+		authType   jira.AuthType
+		project    *projectConf
+		board      *jira.Board
+		epic       *jira.Epic
+		issueTypes []*jira.IssueType
+		mtls       struct {
 			caCert, clientCert, clientKey string
 		}
 		timezone string
@@ -696,8 +685,6 @@ func (c *JiraCLIConfigGenerator) configureIssueTypesForJiraServerV9() error {
 }
 
 func (c *JiraCLIConfigGenerator) configureFields() error {
-	customFields := make([]*issueTypeFieldConf, 0)
-
 	fields, err := c.jiraClient.GetField()
 	if err != nil {
 		return err
@@ -708,29 +695,15 @@ func (c *JiraCLIConfigGenerator) configureFields() error {
 		if !field.Custom {
 			continue
 		}
-		if field.Name == jira.EpicFieldName {
+		switch field.Name {
+		case jira.EpicFieldName:
 			epic.Name = field.ID
-			continue
-		}
-		if field.Name == jira.EpicFieldLink {
+		case jira.EpicFieldLink:
 			epic.Link = field.ID
-			continue
 		}
-		customFields = append(customFields, &issueTypeFieldConf{
-			Name: field.Name,
-			Key:  field.ID,
-			Schema: struct {
-				DataType string `yaml:"datatype"`
-				Items    string `yaml:"items,omitempty"`
-			}{
-				DataType: field.Schema.DataType,
-				Items:    field.Schema.Items,
-			},
-		})
 	}
 
 	c.value.epic = &epic
-	c.value.customFields = customFields
 
 	return nil
 }
@@ -759,7 +732,6 @@ func (c *JiraCLIConfigGenerator) write(path string) (string, error) {
 	config.Set("project", c.value.project)
 	config.Set("epic", c.value.epic)
 	config.Set("issue.types", c.value.issueTypes)
-	config.Set("issue.fields.custom", c.value.customFields)
 	config.Set("auth_type", c.value.authType.String())
 	config.Set("timezone", c.value.timezone)
 

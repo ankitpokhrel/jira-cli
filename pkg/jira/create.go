@@ -236,8 +236,7 @@ func constructCustomFields(fields map[string]string, configuredFields []IssueTyp
 
 	for key, val := range fields {
 		for _, configured := range configuredFields {
-			identifier := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(configured.Name)), " ", "-")
-			if identifier != strings.ToLower(key) {
+			if !configured.Matches(key) {
 				continue
 			}
 
