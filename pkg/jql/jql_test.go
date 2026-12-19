@@ -288,6 +288,17 @@ func TestJQL(t *testing.T) {
 			expected: "project=\"TEST\" OR type=\"Story\" OR summary ~ cli",
 		},
 		{
+			name: "it keeps project filter when raw jql mentions project in quoted text",
+			initialize: func() *JQL {
+				jql := NewJQL("TEST")
+				jql.And(func() {
+					jql.Raw(`summary ~ "project kickoff"`)
+				})
+				return jql
+			},
+			expected: `project="TEST" AND summary ~ "project kickoff"`,
+		},
+		{
 			name: "it queries with raw jql and project filter in or condition",
 			initialize: func() *JQL {
 				jql := NewJQL("TEST")
@@ -368,6 +379,146 @@ func TestHasProject(t *testing.T) {
 		},
 		{
 			input:    "projectType=\"classic\" AND type=\"Story\" AND assignee IS EMPTY",
+			expected: false,
+		},
+		{
+			input:    `summary ~ "project kickoff"`,
+			expected: false,
+		},
+		{
+			input:    `text ~ "my project notes"`,
+			expected: false,
+		},
+		{
+			input:    `summary ~ "project = FOO"`,
+			expected: false,
+		},
+		{
+			input:    `summary ~ 'project IN (FOO, BAR)'`,
+			expected: false,
+		},
+		{
+			input:    `summary ~ "escaped \"project = FOO\""`,
+			expected: false,
+		},
+		{
+			input:    `summary ~ "trailing \\" AND project = BAR`,
+			expected: true,
+		},
+		{
+			input:    `summary ~ "project kickoff" AND project = BAR`,
+			expected: true,
+		},
+		{
+			input:    "(project = TEST)",
+			expected: true,
+		},
+		{
+			input:    "status = Open AND (project IN (A, B))",
+			expected: true,
+		},
+		{
+			input:    "ORDER BY project ASC",
+			expected: false,
+		},
+		{
+			input:    "foo.project = BAR",
+			expected: false,
+		},
+		{
+			input:    "my_project = BAR",
+			expected: false,
+		},
+		{
+			input:    "summary ~ project AND status = Open",
+			expected: false,
+		},
+		{
+			input:    `"project" = FOO`,
+			expected: true,
+		},
+		{
+			input:    `'project' IN (FOO, BAR)`,
+			expected: true,
+		},
+		{
+			input:    `"project"=FOO`,
+			expected: true,
+		},
+		{
+			input:    `status = Open AND "Project" IN (FOO)`,
+			expected: true,
+		},
+		{
+			input:    `status = Open AND "Project"=FOO`,
+			expected: true,
+		},
+		{
+			input:    `!"project" = FOO`,
+			expected: true,
+		},
+		{
+			input:    "!project = FOO",
+			expected: true,
+		},
+		{
+			input:    "status=Open&&project=FOO",
+			expected: true,
+		},
+		{
+			input:    "status=Open&project=FOO",
+			expected: true,
+		},
+		{
+			input:    "status=Open||project=FOO",
+			expected: true,
+		},
+		{
+			input:    "status=Open|project=FOO",
+			expected: true,
+		},
+		{
+			input:    `summary ~ "project"`,
+			expected: false,
+		},
+		{
+			input:    `summary = "project" AND status = Open`,
+			expected: false,
+		},
+		{
+			input:    `summary ~ "foo 'project' = BAR"`,
+			expected: false,
+		},
+		{
+			input:    `foo."project" = BAR`,
+			expected: false,
+		},
+		{
+			input:    `status=Open AND"project"=OTHER`,
+			expected: true,
+		},
+		{
+			input:    `status=Open OR"project"=FOO`,
+			expected: true,
+		},
+		{
+			input:    `NOT"project"=FOO`,
+			expected: true,
+		},
+		{
+			input:    `(status=Open)AND"project"=FOO`,
+			expected: true,
+		},
+		{
+			input:    `status="Open"AND"project"=FOO`,
+			expected: true,
+		},
+		{
+			input:    `status=Open and'project' in (FOO)`,
+			expected: true,
+		},
+		{
+			input:    `band"project"=FOO`,
 			expected: false,
 		},
 	}
