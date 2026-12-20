@@ -3,6 +3,8 @@ package create
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/AlecAivazis/survey/v2"
 	"github.com/spf13/cobra"
@@ -236,23 +238,25 @@ func (cc *createCmd) askQuestions() error {
 	}
 
 	qs := cc.getRemainingQuestions()
-	if len(qs) == 0 {
-		return nil
-	}
-
 	ans := struct{ ParentIssueKey, Summary, Body string }{}
-	err := survey.Ask(qs, &ans)
-	if err != nil {
-		return err
+	if len(qs) > 0 {
+		err := survey.Ask(qs, &ans)
+		if err != nil {
+			return err
+		}
 	}
 
 	project := viper.GetString("project.key")
 
-	if cc.params.ParentIssueKey == "" {
-		cc.params.ParentIssueKey = cmdutil.GetJiraIssueKey(project, ans.ParentIssueKey)
-	} else {
-		cc.params.ParentIssueKey = cmdutil.GetJiraIssueKey(project, cc.params.ParentIssueKey)
+	parent := cc.params.ParentIssueKey
+	if parent == "" {
+		parent = ans.ParentIssueKey
 	}
+	resolvedParent, err := resolveParentIssueKey(project, parent)
+	if err != nil {
+		return err
+	}
+	cc.params.ParentIssueKey = resolvedParent
 
 	if cc.params.Summary == "" {
 		cc.params.Summary = ans.Summary
@@ -262,6 +266,44 @@ func (cc *createCmd) askQuestions() error {
 	}
 
 	return nil
+}
+
+// resolveParentIssueKey normalizes the parent key and rejects a parent that
+// belongs to a different project than the issue being created.
+func resolveParentIssueKey(project, parent string) (string, error) {
+	if parent == "" {
+		return "", nil
+	}
+
+	key := cmdutil.GetJiraIssueKey(project, parent)
+	if err := validateParentIssueProject(project, key); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+func validateParentIssueProject(project, parentKey string) error {
+	if project == "" || parentKey == "" {
+		return nil
+	}
+
+	parentProject, issueNum, found := strings.Cut(parentKey, "-")
+	if !found || parentProject == "" || issueNum == "" {
+		return nil
+	}
+	if _, err := strconv.Atoi(issueNum); err != nil {
+		return nil
+	}
+	if strings.EqualFold(parentProject, project) {
+		return nil
+	}
+
+	return fmt.Errorf(
+		"parent epic %s belongs to project %s, but issue is being created in %s",
+		parentKey,
+		strings.ToUpper(parentProject),
+		strings.ToUpper(project),
+	)
 }
 
 func (cc *createCmd) getRemainingQuestions() []*survey.Question {
