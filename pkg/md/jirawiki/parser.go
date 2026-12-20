@@ -154,8 +154,12 @@ func secondPass(lines []string) string {
 				case typeTagList:
 					end = token.handleList(line, &out)
 				case typeTagFencedCode:
-					lineNum = token.handleFencedCodeBlock(lineNum, lines, &out)
-					break out
+					if inlineEnd, ok := token.handleInlineFencedCodeBlock(line, &out); ok {
+						end = inlineEnd
+					} else {
+						lineNum = token.handleFencedCodeBlock(lineNum, lines, &out)
+						break out
+					}
 				case typeTagReferenceLink:
 					end = token.handleReferenceLink(line, &out)
 				case typeTagTable:
@@ -165,15 +169,15 @@ func secondPass(lines []string) string {
 						// If end is same as size of the input, it implies that
 						// we've found a closing token, and we will ignore it.
 						if token.endIdx != len(line)-1 {
-							out.WriteString(fmt.Sprintf("\n%s", replacements[token.tag]))
+							fmt.Fprintf(&out, "\n%s", replacements[token.tag])
 						}
 					} else {
-						out.WriteString(fmt.Sprintf("\n%s", replacements[token.tag]))
+						fmt.Fprintf(&out, "\n%s", replacements[token.tag])
 					}
 
 					if token.tag == TagPanel {
 						if t, ok := token.attrs[attrTitle]; ok {
-							out.WriteString(fmt.Sprintf("\n**%s**\n", t))
+							fmt.Fprintf(&out, "\n**%s**\n", t)
 						}
 
 						if token.endIdx != len(line)-1 {
@@ -184,7 +188,7 @@ func secondPass(lines []string) string {
 					end = token.endIdx
 				}
 			} else {
-				out.WriteRune(rune(line[beg]))
+				out.WriteByte(line[beg])
 			}
 
 			end++
@@ -420,7 +424,7 @@ func (t *Token) handleList(line string, out *strings.Builder) int {
 
 func (t *Token) handleFencedCodeBlock(idx int, lines []string, out *strings.Builder) int {
 	if idx == len(lines)-1 {
-		return t.endIdx
+		return idx
 	}
 
 	fmt.Fprintf(out, "\n%s", replacements[t.tag])
@@ -456,6 +460,25 @@ func (t *Token) handleFencedCodeBlock(idx int, lines []string, out *strings.Buil
 	out.WriteString(replacements[t.tag])
 
 	return i
+}
+
+func (t *Token) handleInlineFencedCodeBlock(line string, out *strings.Builder) (int, bool) {
+	start := t.endIdx + 1
+	if start >= len(line) {
+		return 0, false
+	}
+
+	closeOffset := strings.Index(line[start:], t.tag)
+	if closeOffset < 0 {
+		return 0, false
+	}
+
+	closeStart := start + closeOffset
+	out.WriteByte('`')
+	out.WriteString(line[start:closeStart])
+	out.WriteByte('`')
+
+	return closeStart + len(t.tag) - 1, true
 }
 
 func (t *Token) handleReferenceLink(line string, out *strings.Builder) int {

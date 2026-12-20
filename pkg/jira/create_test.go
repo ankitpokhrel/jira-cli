@@ -178,3 +178,62 @@ func TestCreateEpicNextGen(t *testing.T) {
 	_, err = client.CreateV2(&requestData)
 	assert.Error(t, &ErrUnexpectedResponse{}, err)
 }
+
+func TestCreateParentFields(t *testing.T) {
+	for _, tt := range []struct {
+		name, installation      string
+		project, issueType      string
+		subtaskField, epicField string
+		expectedBody            string
+	}{
+		{
+			"cloud classic", InstallationTypeCloud, ProjectTypeClassic, "Story", "", "",
+			`{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Story"},"parent":{"key":"PARENT-1"},"summary":"child"}}`,
+		},
+		{
+			"cloud unspecified project", InstallationTypeCloud, "", "Story", "", "",
+			`{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Story"},"parent":{"key":"PARENT-1"},"summary":"child"}}`,
+		},
+		{
+			"cloud legacy epic field", InstallationTypeCloud, ProjectTypeClassic, "Story", "", "customfield_10001",
+			`{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Story"},"parent":{"key":"PARENT-1"},"summary":"child"}}`,
+		},
+		{
+			"cloud next gen", InstallationTypeCloud, ProjectTypeNextGen, "Story", "", "",
+			`{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Story"},"parent":{"key":"PARENT-1"},"summary":"child"}}`,
+		},
+		{
+			"local epic link", InstallationTypeLocal, ProjectTypeClassic, "Story", "", "customfield_10001",
+			`{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Story"},"customfield_10001":"PARENT-1","summary":"child"}}`,
+		},
+		{
+			"local subtask", InstallationTypeLocal, ProjectTypeClassic, "Sub-task", "", "",
+			`{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Sub-task"},"parent":{"key":"PARENT-1"},"summary":"child"}}`,
+		},
+		{
+			"local custom subtask", InstallationTypeLocal, ProjectTypeClassic, "Child", "Child", "",
+			`{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Child"},"parent":{"key":"PARENT-1"},"summary":"child"}}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testServer := createTestServer{code: http.StatusCreated}
+			server := testServer.serve(t, tt.expectedBody)
+			defer server.Close()
+
+			client := NewClient(Config{Server: server.URL}, WithTimeout(3*time.Second))
+			req := CreateRequest{
+				Project:        "TEST",
+				IssueType:      tt.issueType,
+				Summary:        "child",
+				ParentIssueKey: "PARENT-1",
+				SubtaskField:   tt.subtaskField,
+				EpicField:      tt.epicField,
+			}
+			req.ForInstallationType(tt.installation)
+			req.ForProjectType(tt.project)
+
+			_, err := client.CreateV2(&req)
+			assert.NoError(t, err)
+		})
+	}
+}

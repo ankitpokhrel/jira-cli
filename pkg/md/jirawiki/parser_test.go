@@ -547,6 +547,54 @@ func main() {
 	println("Hello, World!")
 }` + "\n```\n\n2. Ordered list item B\n\n```\n// no code" + "\n```\n",
 		},
+		{
+			name: "inline code on the last line should not cause infinite loop #1033",
+			input: `1
+2
+3
+4
+5
+6
+7
+{code}x{code}`,
+			expected: "1\n2\n3\n4\n5\n6\n7`x`\n",
+		},
+		{
+			name: "inline noformat on the last line should not cause infinite loop #1033",
+			input: `1
+2
+3
+4
+5
+6
+7
+{noformat}x{noformat}`,
+			expected: "1\n2\n3\n4\n5\n6\n7`x`\n",
+		},
+		{
+			name: "unclosed code tag on the last line should not cause infinite loop #1033",
+			input: `1
+2
+3
+4
+5
+6
+7
+{code}x`,
+			expected: "1\n2\n3\n4\n5\n6\n7\n",
+		},
+		{
+			name: "inline code within text on the last line should preserve trailing text #1033",
+			input: `Line 1
+Line 2
+Line 3
+Line 4
+Line 5
+Line 6
+Line 7
+See {code}SomeName{code} for details.`,
+			expected: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7See `SomeName` for details.\n",
+		},
 	}
 
 	for _, tc := range cases {
@@ -602,6 +650,52 @@ func TestTables(t *testing.T) {
 			input: `||heading 1||heading 2||heading 3
 |col A1|col A2|col A3|`,
 			expected: "||heading 1||heading 2||heading 3|col A1|col A2|col A3|\n",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.expected, Parse(tc.input))
+		})
+	}
+}
+
+func TestParseNonASCIIText(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "greek with bold",
+			input:    "Λέξη με *bold* κείμενο.",
+			expected: "Λέξη με **bold** κείμενο.\n",
+		},
+		{
+			name:     "cyrillic with bold",
+			input:    "Текст с *bold* словом.",
+			expected: "Текст с **bold** словом.\n",
+		},
+		{
+			name:     "cjk with bold",
+			input:    "これは *bold* です。",
+			expected: "これは **bold** です。\n",
+		},
+		{
+			name:     "accented latin with reference link",
+			input:    "Café [link|https://ankit.pl] señor.",
+			expected: "Café [link](https://ankit.pl) señor.\n",
+		},
+		{
+			name:     "emoji with bold",
+			input:    "Status 🚀 *done* ✅",
+			expected: "Status 🚀 **done** ✅\n",
 		},
 	}
 
