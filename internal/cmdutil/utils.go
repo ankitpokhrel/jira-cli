@@ -143,6 +143,14 @@ func StdinHasData() bool {
 	return mode&os.ModeNamedPipe != 0 || mode.IsRegular()
 }
 
+// StdinIsTerminal reports whether stdin is attached to an interactive terminal.
+// Commands use it to decide whether they may prompt: when stdin is redirected to
+// a pipe, a file, /dev/null or a socket, there is nobody to answer, so they run
+// non-interactively instead.
+func StdinIsTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
+}
+
 // ReadFile reads contents of the given file.
 func ReadFile(filePath string) ([]byte, error) {
 	if filePath != "-" && filePath != "" {

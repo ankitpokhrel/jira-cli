@@ -1,6 +1,7 @@
 package cmdutil
 
 import (
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -261,6 +262,65 @@ func TestGetSubtaskHandle(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tc.expected, GetSubtaskHandle(tc.inputType, tc.input))
+		})
+	}
+}
+
+func TestStdinTerminalDetection(t *testing.T) {
+	tests := []struct {
+		name       string
+		stdin      func(t *testing.T) *os.File
+		hasData    bool
+		isTerminal bool
+	}{
+		{
+			name: "regular file",
+			stdin: func(t *testing.T) *os.File {
+				f, err := os.CreateTemp(t.TempDir(), "stdin")
+				assert.NoError(t, err)
+				_, err = f.WriteString(`{"key":"TEST-1"}`)
+				assert.NoError(t, err)
+				_, err = f.Seek(0, io.SeekStart)
+				assert.NoError(t, err)
+				return f
+			},
+			hasData:    true,
+			isTerminal: false,
+		},
+		{
+			name: "pipe",
+			stdin: func(t *testing.T) *os.File {
+				r, w, err := os.Pipe()
+				assert.NoError(t, err)
+				t.Cleanup(func() { _ = w.Close() })
+				return r
+			},
+			hasData:    true,
+			isTerminal: false,
+		},
+		{
+			name: "dev null",
+			stdin: func(t *testing.T) *os.File {
+				f, err := os.Open(os.DevNull)
+				assert.NoError(t, err)
+				return f
+			},
+			hasData:    false,
+			isTerminal: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := tt.stdin(t)
+			defer func() { _ = f.Close() }()
+
+			old := os.Stdin
+			os.Stdin = f
+			defer func() { os.Stdin = old }()
+
+			assert.Equal(t, tt.hasData, StdinHasData())
+			assert.Equal(t, tt.isTerminal, StdinIsTerminal())
 		})
 	}
 }

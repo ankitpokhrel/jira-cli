@@ -60,7 +60,7 @@ func edit(cmd *cobra.Command, args []string) {
 	project := viper.GetString("project.key")
 
 	params := parseArgsAndFlags(cmd.Flags(), args, project)
-	if !params.noInput && cmdutil.StdinHasData() {
+	if !params.noInput && !cmdutil.StdinIsTerminal() {
 		params.noInput = true
 	}
 	client := api.DefaultClient(params.debug)
