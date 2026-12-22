@@ -128,11 +128,16 @@ func GetConfigHome() (string, error) {
 	return home + "/.config", nil
 }
 
-// StdinHasData reports whether stdin is connected to a pipe or regular file instead
-// of an interactive terminal. Sockets, character devices, and other special files
-// return false to avoid waiting for input that may never arrive.
+// StdinIsTerminal reports whether stdin is an interactive terminal.
+func StdinIsTerminal() bool {
+	return term.IsTerminal(int(os.Stdin.Fd()))
+}
+
+// StdinHasData reports whether stdin is connected to a pipe or regular file.
+// Sockets, character devices, and other special files return false to avoid
+// waiting for input that may never arrive.
 func StdinHasData() bool {
-	if term.IsTerminal(int(os.Stdin.Fd())) {
+	if StdinIsTerminal() {
 		return false
 	}
 	fi, err := os.Stdin.Stat()

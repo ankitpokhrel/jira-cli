@@ -101,7 +101,7 @@ func (mc *deleteCmd) setIssueKey(project string) error {
 		return nil
 	}
 
-	if cmdutil.StdinHasData() {
+	if !cmdutil.StdinIsTerminal() {
 		return fmt.Errorf("ISSUE-KEY argument is required in non-interactive mode")
 	}
 
