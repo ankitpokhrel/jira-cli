@@ -99,13 +99,10 @@ func loadList(cmd *cobra.Command, args []string) {
 	cmdutil.ExitIfError(err)
 
 	if len(args) > 0 {
-		searchQuery := fmt.Sprintf(`text ~ %q`, strings.Join(args, " "))
-
 		jqlFlag, err := cmd.Flags().GetString("jql")
 		cmdutil.ExitIfError(err)
-		if jqlFlag != "" {
-			searchQuery = fmt.Sprintf(`%s AND %s`, jqlFlag, searchQuery)
-		}
+
+		searchQuery := textSearchQuery(strings.Join(args, " "), jqlFlag)
 		cmdutil.ExitIfError(cmd.Flags().Set("jql", searchQuery))
 	}
 
@@ -206,6 +203,15 @@ func outputRawJSON(issues []*jira.Issue) {
 		return
 	}
 	fmt.Println(string(data))
+}
+
+// textSearchQuery constructs a free-text search query, and combines it with the raw jql if there is any.
+func textSearchQuery(text, rawJQL string) string {
+	q := fmt.Sprintf(`text ~ %q`, text)
+	if rawJQL == "" {
+		return q
+	}
+	return fmt.Sprintf(`(%s) AND %s`, rawJQL, q)
 }
 
 // SetFlags sets flags supported by a list command.
