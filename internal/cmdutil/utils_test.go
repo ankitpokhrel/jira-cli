@@ -264,3 +264,59 @@ func TestGetSubtaskHandle(t *testing.T) {
 		})
 	}
 }
+
+func TestStdinBehavior(t *testing.T) {
+	originalStdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = originalStdin })
+
+	cases := []struct {
+		name         string
+		stdin        func(*testing.T) *os.File
+		expectedData bool
+	}{
+		{
+			name: "pipe",
+			stdin: func(t *testing.T) *os.File {
+				r, w, err := os.Pipe()
+				assert.NoError(t, err)
+
+				t.Cleanup(func() {
+					_ = r.Close()
+					_ = w.Close()
+				})
+				return r
+			},
+			expectedData: true,
+		},
+		{
+			name: "regular file",
+			stdin: func(t *testing.T) *os.File {
+				f, err := os.CreateTemp(t.TempDir(), "stdin")
+				assert.NoError(t, err)
+
+				t.Cleanup(func() { _ = f.Close() })
+				return f
+			},
+			expectedData: true,
+		},
+		{
+			name: "null device",
+			stdin: func(t *testing.T) *os.File {
+				devNull, err := os.Open(os.DevNull)
+				assert.NoError(t, err)
+
+				t.Cleanup(func() { _ = devNull.Close() })
+				return devNull
+			},
+			expectedData: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			os.Stdin = tc.stdin(t)
+			assert.False(t, StdinIsTerminal(), tc.name)
+			assert.Equal(t, tc.expectedData, StdinHasData(), tc.name)
+		})
+	}
+}

@@ -180,7 +180,7 @@ func (mc *moveCmd) setIssueKey(project string) error {
 		return nil
 	}
 
-	if cmdutil.StdinHasData() {
+	if !cmdutil.StdinIsTerminal() {
 		return fmt.Errorf("ISSUE-KEY argument is required in non-interactive mode")
 	}
 
@@ -204,7 +204,7 @@ func (mc *moveCmd) setDesiredState(it string) error {
 		return nil
 	}
 
-	if cmdutil.StdinHasData() {
+	if !cmdutil.StdinIsTerminal() {
 		return fmt.Errorf("desired state argument is required in non-interactive mode")
 	}
 

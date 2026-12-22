@@ -240,7 +240,7 @@ func getNextAction() *survey.Question {
 }
 
 func (ac *addCmd) isNonInteractive() bool {
-	return cmdutil.StdinHasData() || ac.params.template == "-"
+	return !cmdutil.StdinIsTerminal() || ac.params.template == "-"
 }
 
 func (ac *addCmd) isMandatoryParamsMissing() bool {
