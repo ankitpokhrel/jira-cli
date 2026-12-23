@@ -551,6 +551,56 @@ $ jira issue worklog add ISSUE-1 "2d 3h 30m" --no-input
 $ jira issue worklog add ISSUE-1 "10m" --comment "This is a comment" --no-input
 ```
 
+#### Attachments
+The `attachment` command provides a list of sub-commands to manage issue attachments.
+
+##### List
+The `list` command lets you list all attachments for an issue.
+
+```sh
+# List attachments for an issue
+$ jira issue attachment list ISSUE-1
+
+# List attachments in plain mode
+$ jira issue attachment list ISSUE-1 --plain
+```
+
+##### Download
+The `download` command lets you download attachments by filename, id, or all at once.
+
+```sh
+# Download all attachments to the current directory
+$ jira issue attachment download ISSUE-1 --all
+
+# Download a single attachment by filename or id
+$ jira issue attachment download ISSUE-1 report.pdf
+
+# Download to a custom directory
+$ jira issue attachment download ISSUE-1 --all -o ./downloads
+```
+
+##### Upload
+The `upload` command lets you upload one or more files as attachments.
+
+```sh
+# Upload a single file
+$ jira issue attachment upload ISSUE-1 file.pdf
+
+# Upload multiple files at once
+$ jira issue attachment upload ISSUE-1 file1.pdf file2.png
+```
+
+##### Remove
+The `remove` command lets you remove attachments by id. You can get the attachment id from `list`.
+
+```sh
+# Remove a single attachment
+$ jira issue attachment remove ISSUE-1 10001
+
+# Remove multiple attachments at once
+$ jira issue attachment remove ISSUE-1 10001 10002
+```
+
 ### Epic
 Epics are displayed in an explorer view by default. You can output the results in a table view using the `--table` flag.
 When viewing epic issues, you can use all filters available for the issue command.
