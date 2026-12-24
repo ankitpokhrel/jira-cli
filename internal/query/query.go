@@ -6,6 +6,7 @@ type FlagParser interface {
 	GetString(string) (string, error)
 	GetStringArray(string) ([]string, error)
 	GetStringToString(string) (map[string]string, error)
-	GetUint(name string) (uint, error)
+	GetUint(string) (uint, error)
 	Set(name, value string) error
+	Changed(string) bool
 }

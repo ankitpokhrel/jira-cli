@@ -23,7 +23,7 @@ type initParams struct {
 	board        string
 	force        bool
 	insecure     bool
-	scopedToken  bool
+	scopedToken  *bool
 }
 
 // NewCmdInit is an init command.
@@ -86,6 +86,11 @@ func parseFlags(flags query.FlagParser) *initParams {
 	scopedToken, err := flags.GetBool("scoped-token")
 	cmdutil.ExitIfError(err)
 
+	var scopedTokenValue *bool
+	if flags.Changed("scoped-token") {
+		scopedTokenValue = &scopedToken
+	}
+
 	return &initParams{
 		installation: installation,
 		server:       server,
@@ -95,7 +100,7 @@ func parseFlags(flags query.FlagParser) *initParams {
 		board:        board,
 		force:        force,
 		insecure:     insecure,
-		scopedToken:  scopedToken,
+		scopedToken:  scopedTokenValue,
 	}
 }
 
