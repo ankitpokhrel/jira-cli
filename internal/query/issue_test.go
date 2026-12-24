@@ -37,6 +37,10 @@ type issueFlagParser struct {
 	orderBy       string
 }
 
+func (tfp *issueFlagParser) Changed(string) bool {
+	return false
+}
+
 func (tfp *issueFlagParser) GetBool(name string) (bool, error) {
 	if tfp.err.history && name == "history" {
 		return false, fmt.Errorf("oops! couldn't fetch history flag")

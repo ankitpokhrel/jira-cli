@@ -50,6 +50,7 @@ func (sprintFlagParser) GetStringArray(string) ([]string, error)             { r
 func (sprintFlagParser) GetStringToString(string) (map[string]string, error) { return nil, nil }
 func (sprintFlagParser) GetUint(string) (uint, error)                        { return 100, nil }
 func (sprintFlagParser) Set(string, string) error                            { return nil }
+func (sprintFlagParser) Changed(string) bool                                 { return false }
 
 func TestSprintGet(t *testing.T) {
 	cases := []struct {
