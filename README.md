@@ -92,6 +92,9 @@ Follow the [installation guide](https://github.com/ankitpokhrel/jira-cli/wiki/In
 2. Run `jira init`, select installation type as `Cloud`, and provide required details to generate a config file required
    for the tool.
 
+If you're using scoped tokens, ensure that your token has the scopes and Jira permissions required for the operations you intend to perform.
+See Atlassian's [Jira scope reference](https://developer.atlassian.com/cloud/jira/platform/scopes-for-oauth-2-3lo-and-forge-apps/) for details.
+
 #### On-premises installation
 
 1. Export required environment variables:

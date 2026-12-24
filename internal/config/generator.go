@@ -74,7 +74,7 @@ type JiraCLIConfig struct {
 	Board        string
 	Force        bool
 	Insecure     bool
-	ScopedToken  bool
+	ScopedToken  *bool
 	MTLS         JiraCLIMTLSConfig
 }
 
@@ -159,6 +159,9 @@ func (c *JiraCLIConfigGenerator) Generate() (string, error) {
 	if err := c.configureInstallationType(); err != nil {
 		return "", err
 	}
+	if err := c.configureCloudTokenType(cmdutil.StdinIsTerminal()); err != nil {
+		return "", err
+	}
 
 	if c.value.installation == jira.InstallationTypeLocal {
 		if err := c.configureLocalAuthType(); err != nil {
@@ -225,9 +228,36 @@ func (c *JiraCLIConfigGenerator) configureInstallationType() error {
 		c.value.installation = installation
 	}
 
-	if c.usrCfg.ScopedToken && c.value.installation != jira.InstallationTypeCloud {
+	if c.usrCfg.ScopedToken != nil && *c.usrCfg.ScopedToken && c.value.installation != jira.InstallationTypeCloud {
 		return fmt.Errorf("--scoped-token can only be used with a Jira Cloud installation")
 	}
+	return nil
+}
+
+func (c *JiraCLIConfigGenerator) configureCloudTokenType(interactive bool) error {
+	if c.value.installation != jira.InstallationTypeCloud || c.usrCfg.ScopedToken != nil || !interactive {
+		return nil
+	}
+
+	const (
+		classicToken = "Classic"
+		scopedToken  = "Scoped"
+	)
+
+	tokenType := classicToken
+	prompt := &survey.Select{
+		Message: "API token type:",
+		Help:    "Scoped API tokens use the Atlassian API gateway. Classic API tokens use your Jira site URL.",
+		Options: []string{classicToken, scopedToken},
+		Default: classicToken,
+	}
+	if err := survey.AskOne(prompt, &tokenType); err != nil {
+		return err
+	}
+
+	isScopedToken := tokenType == scopedToken
+	c.usrCfg.ScopedToken = &isScopedToken
+
 	return nil
 }
 
@@ -419,7 +449,7 @@ func (c *JiraCLIConfigGenerator) configureServerAndLoginDetails() error {
 }
 
 func (c *JiraCLIConfigGenerator) configureScopedToken() error {
-	if !c.usrCfg.ScopedToken {
+	if c.usrCfg.ScopedToken == nil || !*c.usrCfg.ScopedToken {
 		return nil
 	}
 
