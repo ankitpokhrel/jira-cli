@@ -12,13 +12,16 @@ import (
 
 // NewCmdList is a list command.
 func NewCmdList() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "list",
-		Short:   "List lists Jira projects versions",
-		Long:    "List lists Jira projects versions that a user has access to.",
+		Short:   "List Jira project versions",
+		Long:    "List Jira project versions that a user has access to.",
 		Aliases: []string{"lists", "ls"},
 		Run:     List,
 	}
+	cmd.Flags().Bool("raw", false, "Print raw Jira API response")
+
+	return cmd
 }
 
 // List displays a list view.
@@ -26,6 +29,18 @@ func List(cmd *cobra.Command, _ []string) {
 	project := viper.GetString("project.key")
 	debug, err := cmd.Flags().GetBool("debug")
 	cmdutil.ExitIfError(err)
+
+	raw, err := cmd.Flags().GetBool("raw")
+	cmdutil.ExitIfError(err)
+
+	if raw {
+		data, err := api.DefaultClient(debug).ReleaseRaw(project)
+		cmdutil.ExitIfError(err)
+		_, err = cmd.OutOrStdout().Write(data)
+		cmdutil.ExitIfError(err)
+
+		return
+	}
 
 	releases, total, err := func() ([]*jira.ProjectVersion, int, error) {
 		s := cmdutil.Info("Fetching project versions...")
