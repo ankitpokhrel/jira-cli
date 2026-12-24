@@ -1,6 +1,8 @@
 package md
 
 import (
+	"strings"
+
 	cf "github.com/kentaro-m/blackfriday-confluence"
 	bf "github.com/russross/blackfriday/v2"
 
@@ -16,7 +18,26 @@ func ToJiraMD(md string) string {
 	renderer := &cf.Renderer{Flags: cf.IgnoreMacroEscaping}
 	r := bf.New(bf.WithRenderer(renderer), bf.WithExtensions(bf.CommonExtensions))
 
-	return string(renderer.Render(r.Parse([]byte(md))))
+	var rendered strings.Builder
+	var paragraphStart int
+	r.Parse([]byte(md)).Walk(func(node *bf.Node, entering bool) bf.WalkStatus {
+		before := rendered.Len()
+		if node.Type == bf.Paragraph && entering {
+			paragraphStart = before
+		}
+		status := renderer.RenderNode(&rendered, node, entering)
+		// blackfriday-confluence's cr() only writes a newline after out()
+		// has written markup. Plain text through esc() doesn't count, so
+		// the first block can run into the paragraph before it. Remove
+		// this workaround when the renderer is fixed upstream.
+		// See https://github.com/ankitpokhrel/jira-cli/issues/1040.
+		if node.Type == bf.Paragraph && !entering && node.Next != nil &&
+			node.Parent.Type != bf.Item && before > paragraphStart && rendered.Len() == before {
+			rendered.WriteString("\n\n")
+		}
+		return status
+	})
+	return rendered.String()
 }
 
 // FromJiraMD translates Jira flavored markdown to CommonMark.
