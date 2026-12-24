@@ -23,6 +23,7 @@ type initParams struct {
 	board        string
 	force        bool
 	insecure     bool
+	scopedToken  bool
 }
 
 // NewCmdInit is an init command.
@@ -44,6 +45,7 @@ func NewCmdInit() *cobra.Command {
 	cmd.Flags().String("project", "", "Your default project key")
 	cmd.Flags().String("board", "", "Name of your default board in the project")
 	cmd.Flags().Bool("force", false, "Forcefully override existing config if it exists")
+	cmd.Flags().Bool("scoped-token", false, "Use an Atlassian scoped API token")
 	cmd.Flags().Bool("insecure", false, `If set, the tool will skip TLS certificate verification.
 This can be useful if your server is using self-signed certificates.`)
 
@@ -81,6 +83,9 @@ func parseFlags(flags query.FlagParser) *initParams {
 	insecure, err := flags.GetBool("insecure")
 	cmdutil.ExitIfError(err)
 
+	scopedToken, err := flags.GetBool("scoped-token")
+	cmdutil.ExitIfError(err)
+
 	return &initParams{
 		installation: installation,
 		server:       server,
@@ -90,6 +95,7 @@ func parseFlags(flags query.FlagParser) *initParams {
 		board:        board,
 		force:        force,
 		insecure:     insecure,
+		scopedToken:  scopedToken,
 	}
 }
 
@@ -106,6 +112,7 @@ func initialize(cmd *cobra.Command, _ []string) {
 			Board:        params.board,
 			Force:        params.force,
 			Insecure:     params.insecure,
+			ScopedToken:  params.scopedToken,
 		},
 	)
 

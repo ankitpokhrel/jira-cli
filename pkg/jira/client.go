@@ -284,27 +284,35 @@ func (c *Client) DeleteV2(ctx context.Context, path string, headers Header) (*ht
 }
 
 func (c *Client) request(ctx context.Context, method, endpoint string, body []byte, headers Header) (*http.Response, error) {
-	var (
-		req *http.Request
-		res *http.Response
-		err error
-	)
-
-	req, err = http.NewRequest(method, endpoint, bytes.NewReader(body))
+	req, err := c.newRequest(method, endpoint, body, headers)
 	if err != nil {
 		return nil, err
 	}
 
-	defer func() {
-		if c.debug {
-			dump(req, res)
-		}
-	}()
+	c.setAuth(req)
+	return c.doRequest(ctx, req)
+}
 
+func (c *Client) requestUnauthenticated(ctx context.Context, method, endpoint string) (*http.Response, error) {
+	req, err := c.newRequest(method, endpoint, nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.doRequest(ctx, req)
+}
+
+func (c *Client) newRequest(method, endpoint string, body []byte, headers Header) (*http.Request, error) {
+	req, err := http.NewRequest(method, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	return req, nil
+}
 
+func (c *Client) setAuth(req *http.Request) {
 	// Set default auth type to `basic`.
 	if c.authType == nil {
 		basic := AuthTypeBasic
@@ -323,6 +331,16 @@ func (c *Client) request(ctx context.Context, method, endpoint string, body []by
 	case string(AuthTypeBasic):
 		req.SetBasicAuth(c.login, c.token)
 	}
+}
+
+func (c *Client) doRequest(ctx context.Context, req *http.Request) (*http.Response, error) {
+	var res *http.Response
+
+	defer func() {
+		if c.debug {
+			dump(req, res)
+		}
+	}()
 
 	httpClient := &http.Client{Transport: c.transport}
 

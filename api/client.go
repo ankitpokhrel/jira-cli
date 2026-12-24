@@ -66,8 +66,14 @@ func GetAPIToken(config jira.Config) string {
 		return apiToken
 	}
 
-	if netrcConfig, _ := netrc.Read(config.Server, config.Login); netrcConfig != nil && netrcConfig.Password != "" {
-		return netrcConfig.Password
+	servers := []string{config.Server}
+	if browseServer := viper.GetString("browse_server"); browseServer != "" && browseServer != config.Server {
+		servers = []string{browseServer, config.Server}
+	}
+	for _, server := range servers {
+		if netrcConfig, _ := netrc.Read(server, config.Login); netrcConfig != nil && netrcConfig.Password != "" {
+			return netrcConfig.Password
+		}
 	}
 
 	if secret, _ := keyring.Get("jira-cli", config.Login); secret != "" {
