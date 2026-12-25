@@ -328,6 +328,10 @@ func (c *Client) newRequest(method, endpoint string, body []byte, headers Header
 }
 
 func (c *Client) setAuth(req *http.Request) {
+	if len(req.Header.Values("Authorization")) > 0 {
+		return
+	}
+
 	// Set default auth type to `basic`.
 	if c.authType == nil {
 		basic := AuthTypeBasic
