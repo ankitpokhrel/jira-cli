@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,50 +41,84 @@ func TestGet(t *testing.T) {
 }
 
 func TestRequestRaw(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/rest/agile/1.0/board?maxResults=10", r.URL.RequestURI())
-		assert.Equal(t, http.MethodGet, r.Method)
-		assert.Equal(t, "Bearer api-token", r.Header.Get("Authorization"))
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-
-	authType := AuthTypeBearer
-	client := NewClient(
-		Config{Server: server.URL, APIToken: "api-token", AuthType: &authType},
-		WithTimeout(3*time.Second),
-	)
 	for _, tt := range []struct {
 		name     string
+		method   string
+		body     string
 		endpoint string
 		wantErr  bool
 	}{
 		{
 			name:     "GET",
+			method:   http.MethodGet,
 			endpoint: "/rest/agile/1.0/board?maxResults=10",
 		},
 		{
+			name:     "POST",
+			method:   http.MethodPost,
+			endpoint: "/rest/api/3/issue",
+			body:     `{"fields":{"summary":"New issue"}}`,
+		},
+		{
+			name:     "PUT",
+			method:   http.MethodPut,
+			endpoint: "/rest/api/3/issue/TEST-1",
+			body:     `{"fields":{"summary":"Updated"}}`,
+		},
+		{
+			name:     "PATCH",
+			method:   http.MethodPatch,
+			endpoint: "/rest/api/3/issue/TEST-1",
+			body:     `{"fields":{"summary":"Patched"}}`,
+		},
+		{
+			name:     "DELETE",
+			method:   http.MethodDelete,
+			endpoint: "/rest/api/3/issue/TEST-1",
+		},
+		{
 			name:     "absolute URL",
+			method:   http.MethodGet,
 			endpoint: "https://other.example.com/rest/api/3/myself",
 			wantErr:  true,
 		},
 		{
 			name:     "protocol-relative URL",
+			method:   http.MethodGet,
 			endpoint: "//other.example.com/rest/api/3/myself",
 			wantErr:  true,
 		},
 		{
 			name:     "path without leading slash",
+			method:   http.MethodGet,
 			endpoint: "rest/agile/1.0/board?maxResults=10",
 		},
 		{
 			name:     "empty path",
+			method:   http.MethodGet,
 			endpoint: "",
 			wantErr:  true,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			resp, err := client.RequestRaw(context.Background(), http.MethodGet, tt.endpoint, nil, nil)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/"+strings.TrimPrefix(tt.endpoint, "/"), r.URL.RequestURI())
+				assert.Equal(t, tt.method, r.Method)
+				assert.Equal(t, "Bearer api-token", r.Header.Get("Authorization"))
+
+				body, err := io.ReadAll(r.Body)
+				assert.NoError(t, err)
+				assert.Equal(t, tt.body, string(body))
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			authType := AuthTypeBearer
+			client := NewClient(
+				Config{Server: server.URL, APIToken: "api-token", AuthType: &authType},
+				WithTimeout(3*time.Second),
+			)
+			resp, err := client.RequestRaw(context.Background(), tt.method, tt.endpoint, []byte(tt.body), nil)
 			if tt.wantErr {
 				require.Error(t, err)
 				assert.Nil(t, resp)
