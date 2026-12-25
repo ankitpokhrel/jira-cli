@@ -238,6 +238,21 @@ func (c *Client) Get(ctx context.Context, path string, headers Header) (*http.Re
 	return c.request(ctx, http.MethodGet, c.server+baseURLv3+path, nil, headers)
 }
 
+// RequestRaw sends an HTTP request to a full Jira endpoint path.
+func (c *Client) RequestRaw(ctx context.Context, method, path string, body []byte, headers Header) (*http.Response, error) {
+	parsed, err := url.Parse(path)
+	if err != nil {
+		return nil, fmt.Errorf("jira: invalid API path: %w", err)
+	}
+	if parsed.IsAbs() || parsed.Host != "" || parsed.Opaque != "" || parsed.Path == "" {
+		return nil, fmt.Errorf("jira: API path must be a server-relative path")
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return c.request(ctx, method, c.server+path, body, headers)
+}
+
 // GetV2 sends GET request to v2 version of the jira api.
 func (c *Client) GetV2(ctx context.Context, path string, headers Header) (*http.Response, error) {
 	return c.request(ctx, http.MethodGet, c.server+baseURLv2+path, nil, headers)

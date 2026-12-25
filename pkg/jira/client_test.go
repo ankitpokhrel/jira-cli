@@ -39,6 +39,64 @@ func TestGet(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
+func TestRequestRaw(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/rest/agile/1.0/board?maxResults=10", r.URL.RequestURI())
+		assert.Equal(t, http.MethodGet, r.Method)
+		assert.Equal(t, "Bearer api-token", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	authType := AuthTypeBearer
+	client := NewClient(
+		Config{Server: server.URL, APIToken: "api-token", AuthType: &authType},
+		WithTimeout(3*time.Second),
+	)
+	for _, tt := range []struct {
+		name     string
+		endpoint string
+		wantErr  bool
+	}{
+		{
+			name:     "GET",
+			endpoint: "/rest/agile/1.0/board?maxResults=10",
+		},
+		{
+			name:     "absolute URL",
+			endpoint: "https://other.example.com/rest/api/3/myself",
+			wantErr:  true,
+		},
+		{
+			name:     "protocol-relative URL",
+			endpoint: "//other.example.com/rest/api/3/myself",
+			wantErr:  true,
+		},
+		{
+			name:     "path without leading slash",
+			endpoint: "rest/agile/1.0/board?maxResults=10",
+		},
+		{
+			name:     "empty path",
+			endpoint: "",
+			wantErr:  true,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := client.RequestRaw(context.Background(), http.MethodGet, tt.endpoint, nil, nil)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Nil(t, resp)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, resp.StatusCode)
+			_ = resp.Body.Close()
+		})
+	}
+}
+
 func TestGetV1(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/rest/agile/1.0/epic/TEST-1/issue", r.URL.Path)
