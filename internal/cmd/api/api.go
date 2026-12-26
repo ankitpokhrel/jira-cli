@@ -84,7 +84,9 @@ func parseFlags(flags query.FlagParser, stdin io.Reader) *apiParams {
 	var body []byte
 	if hasInput {
 		body, err = readRequestBody(input, stdin)
-		cmdutil.ExitIfError(fmt.Errorf("read request body: %w", err))
+		if err != nil {
+			cmdutil.ExitIfError(fmt.Errorf("read request body: %w", err))
+		}
 	}
 
 	return &apiParams{
