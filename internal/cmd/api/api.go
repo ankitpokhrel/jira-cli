@@ -29,7 +29,10 @@ $ jira api -X GET /rest/api/3/myself -H 'Authorization: Bearer YOUR_TOKEN'
 $ jira api /rest/api/3/issue --input issue.json
 
 # Read a request body from stdin
-$ cat issue.json | jira api /rest/api/3/issue --input -`
+$ cat issue.json | jira api /rest/api/3/issue --input -
+
+# Print response status and headers without the body
+$ jira api --include --silent /rest/api/3/myself`
 )
 
 type apiParams struct {
@@ -37,6 +40,8 @@ type apiParams struct {
 	method  string
 	body    []byte
 	headers jira.Header
+	include bool
+	silent  bool
 }
 
 // NewCmdAPI is an API command.
@@ -59,6 +64,8 @@ func NewCmdAPI() *cobra.Command {
 	cmd.Flags().StringP("method", "X", http.MethodGet, "HTTP method to use (default POST when --input is supplied)")
 	cmd.Flags().StringArrayP("header", "H", nil, "Request header in 'Name: value' format")
 	cmd.Flags().String("input", "", "Read the request body from a file (use - for stdin)")
+	cmd.Flags().BoolP("include", "i", false, "Include HTTP response status and headers in the output")
+	cmd.Flags().Bool("silent", false, "Suppress the response body")
 
 	return &cmd
 }
@@ -74,6 +81,12 @@ func parseFlags(flags query.FlagParser, stdin io.Reader) *apiParams {
 	cmdutil.ExitIfError(err)
 
 	hasInput := flags.Changed("input")
+
+	include, err := flags.GetBool("include")
+	cmdutil.ExitIfError(err)
+
+	silent, err := flags.GetBool("silent")
+	cmdutil.ExitIfError(err)
 
 	headerValues, err := flags.GetStringArray("header")
 	cmdutil.ExitIfError(err)
@@ -94,6 +107,8 @@ func parseFlags(flags query.FlagParser, stdin io.Reader) *apiParams {
 		method:  method,
 		body:    body,
 		headers: headers,
+		include: include,
+		silent:  silent,
 	}
 }
 
@@ -152,14 +167,40 @@ func invoke(cmd *cobra.Command, endpoint string) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	if _, err := io.Copy(cmd.OutOrStdout(), resp.Body); err != nil {
+	if err := writeResponse(cmd.OutOrStdout(), resp, opts.include, opts.silent); err != nil {
 		return err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
-			return err
+		if !opts.silent {
+			_, _ = fmt.Fprintln(cmd.OutOrStdout())
 		}
 		return fmt.Errorf("jira API request failed: %s", resp.Status)
 	}
 	return nil
+}
+
+func writeResponse(out io.Writer, resp *http.Response, include, silent bool) error {
+	if include {
+		if err := writeResponseHeaders(out, resp); err != nil {
+			return err
+		}
+	}
+
+	if silent {
+		_, err := io.Copy(io.Discard, resp.Body)
+		return err
+	}
+	_, err := io.Copy(out, resp.Body)
+	return err
+}
+
+func writeResponseHeaders(out io.Writer, resp *http.Response) error {
+	if _, err := fmt.Fprintf(out, "%s %s\r\n", resp.Proto, resp.Status); err != nil {
+		return err
+	}
+	if err := resp.Header.Write(out); err != nil {
+		return err
+	}
+	_, err := io.WriteString(out, "\r\n")
+	return err
 }
