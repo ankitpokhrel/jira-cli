@@ -52,8 +52,8 @@ For custom fields, use `--custom key=value`. The key is derived from the configu
 `Story Points` becomes `story-points`). The expected value format depends on the field type; array values are comma-separated. Only use fields present in the
 configuration, and inspect their schema rather than guessing the format.
 
-Do not guess a field name, ID, allowed value, or issue type when it is missing or inconsistent. Instead, use another authorized source of truth, such as the Jira
-UI or API. Some error messages contain relevant data; for instance, when `jira issue move` fails due to an invalid transition state, it lists available
+Do not guess a field name, ID, allowed value, or issue type when it is missing or inconsistent. Instead, use another authorized source of truth, such as `jira api`
+or the Jira UI. Some error messages contain relevant data; for instance, when `jira issue move` fails due to an invalid transition state, it lists available
 states in the error output. If everything fails, ask the user.
 
 ## Useful JQL patterns
@@ -74,10 +74,20 @@ jira issue list -s~Done -q "sprint is empty and issuetype not in (Epic, Sub-task
 
 When the JQL itself contains a project condition, it takes precedence over `--project` (`-p`); do not expect `-p` to further restrict that query.
 
+## Direct Jira API requests
+
+Fall back to `jira api` only when dedicated commands can't do the job, including looking up fields, allowed values, or transitions. 
+Pass full REST paths, e.g. `/rest/api/3/...` (Cloud), `/rest/api/2/...` (Server/DC), or `/rest/agile/1.0/...` (boards, sprints).
+Check `jira api --help` for the supported flags and examples.
+
+- Requests default to GET. Supplying `--input` defaults to POST; an explicitly supplied `-X/--method` takes precedence.
+- Results may be paginated; don't assume the first page is complete.
+
 ## Safe execution
 
 - NEVER expose `JIRA_API_TOKEN` or config credentials; `--debug` may print auth headers.
 - ALWAYS confirm destructive actions and externally visible changes the user did not explicitly request.
 - Read an issue before updating it when its current state matters. Verify consequential or uncertain updates.
 - Use `jira <command> [<subcommand>] --help` for flags, requirements, and examples. Supply explicit arguments and use `--no-input` when supported.
+- Treat non-GET `jira api` requests as writes, subject to the same confirmations and restrictions as dedicated commands.
 - Cache useful discoveries for the session.
