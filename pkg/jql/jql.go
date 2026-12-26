@@ -225,8 +225,84 @@ func (j *JQL) compile() string {
 	return q
 }
 
+var projectFilterRe = regexp.MustCompile(`(?i)(?:^|[\s(!&|])project(?:\s*(?:!=|=)|\s+(?:in|not\s+in|is)\b)`)
+
 func hasProjectFilter(str string) bool {
-	regx := "(?i)((project)[\\s]*?={0,1}\\b)[^'.']"
-	m, _ := regexp.MatchString(regx, str)
-	return m
+	return projectFilterRe.MatchString(stripQuotedStrings(str))
+}
+
+func isBoundaryByte(ch byte) bool {
+	switch ch {
+	case ' ', '\t', '\n', '\r', '\f', '(', '!', '&', '|':
+		return true
+	}
+
+	return false
+}
+
+// isClauseStart reports whether the text emitted so far ends at the start of a
+// clause, either at a boundary byte or right after an AND, OR or NOT keyword.
+func isClauseStart(prefix string) bool {
+	if len(prefix) == 0 || isBoundaryByte(prefix[len(prefix)-1]) {
+		return true
+	}
+
+	for _, kw := range []string{"and", "or", "not"} {
+		if len(prefix) < len(kw) || !strings.EqualFold(prefix[len(prefix)-len(kw):], kw) {
+			continue
+		}
+		before := len(prefix) - len(kw)
+		if before == 0 || isBoundaryByte(prefix[before-1]) || prefix[before-1] == ')' {
+			return true
+		}
+	}
+
+	return false
+}
+
+// stripQuotedStrings replaces quoted string literals with a space, except a
+// quoted "project" field name at the start of a clause, which is kept.
+func stripQuotedStrings(s string) string {
+	if !strings.ContainsAny(s, `"'`) {
+		return s
+	}
+
+	var (
+		b          strings.Builder
+		quote      byte
+		quoteStart int
+		escaped    bool
+	)
+	b.Grow(len(s))
+
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == quote {
+				quote = 0
+				if strings.EqualFold(s[quoteStart+1:i], "project") && isClauseStart(b.String()) {
+					b.WriteString(" project")
+				} else {
+					b.WriteByte(' ')
+				}
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			quoteStart = i
+			continue
+		}
+		b.WriteByte(ch)
+	}
+
+	return b.String()
 }
