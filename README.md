@@ -718,6 +718,19 @@ jira board list
 ```
 </details>
 
+<details><summary>Make an authenticated request to Jira API</summary>
+
+```sh
+# Read requests
+$ jira api /rest/api/3/myself
+$ jira api -X GET /rest/api/3/myself
+
+# Write requests
+$ cat issue.json | jira api /rest/api/3/issue --input -
+$ jira api -X PUT /rest/api/3/issue/ISS-123 --input issue.json
+```
+</details>
+
 ## Scripts
 Often times, you may want to use the output of the command to do something cool. However, the default interactive UI might not allow you to do that.
 The tool comes with the `--plain` flag that displays results in a simple layout that can then be manipulated from the shell script.
