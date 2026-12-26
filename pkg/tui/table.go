@@ -314,7 +314,7 @@ func (t *Table) initTable() {
 
 							out, err := renderFn(dataFn())
 							if err == nil {
-								t.screen.Suspend(func() { _ = PagerOut(out) })
+								t.screen.Suspend(func() { _ = PagerOutAndWait(out) })
 							}
 						}()
 

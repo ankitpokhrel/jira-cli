@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -103,9 +104,24 @@ func GetPager() string {
 
 // PagerOut outputs to configured pager if possible.
 func PagerOut(out string) error {
+	return pagerOut(out, false)
+}
+
+// PagerOutAndWait outputs to configured pager and waits until the user is done reading.
+//
+// Use it when the TUI is redrawn after the output, as it would only flash on the screen otherwise.
+func PagerOutAndWait(out string) error {
+	return pagerOut(out, true)
+}
+
+func pagerOut(out string, wait bool) error {
 	pagerCmd := GetPager()
 	if pagerCmd == "" {
-		_, err := fmt.Print(out)
+		if _, err := fmt.Print(out); err != nil || !wait {
+			return err
+		}
+		fmt.Print("\nPress ENTER to go back.")
+		_, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		return err
 	}
 
@@ -113,6 +129,9 @@ func PagerOut(out string) error {
 	pager, pagerArgs := pa[0], pa[1:]
 	if err := cmdExists(pager); err != nil {
 		return err
+	}
+	if wait && quitsIfOneScreen(pager, pagerCmd) {
+		pagerArgs = append(pagerArgs, "-+F")
 	}
 
 	pagerEnv := os.Environ()
@@ -132,6 +151,15 @@ func PagerOut(out string) error {
 	cmd.Stderr = os.Stderr
 
 	return cmd.Run()
+}
+
+// quitsIfOneScreen returns true if less is configured to exit when the output fits on one screen.
+func quitsIfOneScreen(pager, pagerCmd string) bool {
+	if filepath.Base(pager) != "less" {
+		return false
+	}
+	opts := os.Getenv("LESS") + " " + pagerCmd
+	return strings.Contains(opts, "F") || strings.Contains(opts, "--quit-if-one-screen")
 }
 
 func cmdExists(cmd string) error {
