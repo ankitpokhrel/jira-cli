@@ -219,6 +219,26 @@ func ProxyTransitions(c *jira.Client, key string) ([]*jira.Transition, error) {
 	return transitions, err
 }
 
+// ProxyUploadAttachment uses either a v2 or v3 version of the POST /issue/{key}/attachments
+// endpoint to upload an attachment based on configured installation type.
+// Defaults to v3 if installation type is not defined in the config.
+func ProxyUploadAttachment(c *jira.Client, key, filePath string) ([]*jira.Attachment, error) {
+	if viper.GetString("installation") == jira.InstallationTypeLocal {
+		return c.UploadAttachmentV2(key, filePath)
+	}
+	return c.UploadAttachment(key, filePath)
+}
+
+// ProxyDeleteAttachment uses either a v2 or v3 version of the DELETE /attachment/{id}
+// endpoint to remove an attachment based on configured installation type.
+// Defaults to v3 if installation type is not defined in the config.
+func ProxyDeleteAttachment(c *jira.Client, id string) error {
+	if viper.GetString("installation") == jira.InstallationTypeLocal {
+		return c.DeleteAttachmentV2(id)
+	}
+	return c.DeleteAttachment(id)
+}
+
 // ProxyWatchIssue uses either a v2 or v3 version of the PUT /issue/{key}/watchers
 // endpoint to assign an issue to the user. Defaults to v3 if installation type is
 // not defined in the config.
