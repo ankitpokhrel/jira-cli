@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -157,6 +159,59 @@ func TestReadRequestBody(t *testing.T) {
 			got, err := readRequestBody(input, strings.NewReader(tt.stdin))
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, string(got))
+		})
+	}
+}
+
+func TestWriteResponse(t *testing.T) {
+	tests := []struct {
+		name    string
+		include bool
+		silent  bool
+		body    string
+		want    string
+	}{
+		{
+			name: "body by default",
+			body: `{"ok":true}`,
+			want: `{"ok":true}`,
+		},
+		{
+			name:    "includes status and headers",
+			include: true,
+			body:    `{"ok":true}`,
+			want:    "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nContent-Type: application/json\r\n\r\n{\"ok\":true}",
+		},
+		{
+			name:   "silent suppresses body",
+			silent: true,
+			body:   `{"ok":true}`,
+		},
+		{
+			name:    "include and silent prints only status and headers",
+			include: true,
+			silent:  true,
+			body:    `{"ok":true}`,
+			want:    "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nContent-Type: application/json\r\n\r\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp := &http.Response{
+				StatusCode: http.StatusOK,
+				Status:     "200 OK",
+				Proto:      "HTTP/1.1",
+				Header: http.Header{
+					"Content-Length": {"11"},
+					"Content-Type":   {"application/json"},
+				},
+				Body: io.NopCloser(strings.NewReader(tt.body)),
+			}
+
+			var out bytes.Buffer
+			require.NoError(t, writeResponse(&out, resp, tt.include, tt.silent))
+			assert.Equal(t, tt.want, out.String())
 		})
 	}
 }
