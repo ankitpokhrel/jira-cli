@@ -23,6 +23,9 @@ const (
 	NodeParagraph   = NodeType("paragraph")
 	NodeTable       = NodeType("table")
 	NodeMedia       = NodeType("media")
+	NodeMediaSingle = NodeType("mediaSingle")
+	NodeMediaGroup  = NodeType("mediaGroup")
+	NodeMediaInline = NodeType("mediaInline")
 
 	ChildNodeText        = NodeType("text")
 	ChildNodeListItem    = NodeType("listItem")
@@ -80,6 +83,28 @@ func (a *ADF) ReplaceAll(old, new string) {
 	for _, parent := range a.Content {
 		a.replace(parent, old, new)
 	}
+}
+
+// HasMedia reports whether the document embeds media (inline images or
+// attachments) at any depth. Jira Cloud deletes an attachment once its media
+// node is gone from the description, so callers that replace the document
+// need to know before they do.
+func (a *ADF) HasMedia() bool {
+	if a == nil {
+		return false
+	}
+	return slices.ContainsFunc(a.Content, (*Node).hasMedia)
+}
+
+func (n *Node) hasMedia() bool {
+	if n == nil {
+		return false
+	}
+	switch n.NodeType {
+	case NodeMedia, NodeMediaSingle, NodeMediaGroup, NodeMediaInline:
+		return true
+	}
+	return slices.ContainsFunc(n.Content, (*Node).hasMedia)
 }
 
 func (a *ADF) replace(n *Node, old, new string) {
