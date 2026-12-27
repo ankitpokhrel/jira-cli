@@ -167,6 +167,13 @@ func invoke(cmd *cobra.Command, endpoint string) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	if resp.Request.Method != opts.method {
+		return fmt.Errorf(
+			"jira API redirect resulted in an unexpected HTTP method change: %s to %s",
+			opts.method, resp.Request.Method,
+		)
+	}
+
 	if err := writeResponse(cmd.OutOrStdout(), resp, opts.include, opts.silent); err != nil {
 		return err
 	}
