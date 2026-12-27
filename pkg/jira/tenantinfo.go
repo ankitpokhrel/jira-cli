@@ -6,22 +6,15 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 )
-
-const tenantInfoRequestTimeout = 10 * time.Second
 
 type tenantInfo struct {
 	CloudID string `json:"cloudId"`
 }
 
 // CloudID returns the cloud ID for the Jira site configured on the client.
-// TODO: configure response timeout in client.
 func (c *Client) CloudID() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), tenantInfoRequestTimeout)
-	defer cancel()
-
-	res, err := c.requestUnauthenticated(ctx, http.MethodGet, c.server+"/_edge/tenant_info")
+	res, err := c.requestUnauthenticated(context.Background(), http.MethodGet, c.server+"/_edge/tenant_info")
 	if err != nil {
 		return "", err
 	}
