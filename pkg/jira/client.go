@@ -120,14 +120,16 @@ type Config struct {
 
 // Client is a jira client.
 type Client struct {
-	transport http.RoundTripper
-	insecure  bool
-	server    string
-	login     string
-	authType  *AuthType
-	token     string
-	timeout   time.Duration
-	debug     bool
+	transport       http.RoundTripper
+	insecure        bool
+	server          string
+	login           string
+	authType        *AuthType
+	token           string
+	timeout         time.Duration
+	connectTimeout  time.Duration
+	responseTimeout time.Duration
+	debug           bool
 }
 
 // ClientFunc decorates option for client.
@@ -154,8 +156,10 @@ func NewClient(c Config, opts ...ClientFunc) *Client {
 			InsecureSkipVerify: client.insecure,
 		},
 		DialContext: (&net.Dialer{
-			Timeout: client.timeout,
+			Timeout: client.connectTimeout,
 		}).DialContext,
+		TLSHandshakeTimeout:   client.connectTimeout,
+		ResponseHeaderTimeout: client.responseTimeout,
 	}
 
 	if c.AuthType != nil && *c.AuthType == AuthTypeMTLS {
@@ -219,10 +223,27 @@ func (rt *cfAccessRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 	return rt.rt.RoundTrip(req)
 }
 
-// WithTimeout is a functional opt to attach timeout to the client.
+// WithTimeout is a functional opt to limit the time allowed for a request to
+// complete, including waiting for and reading the server's response.
 func WithTimeout(to time.Duration) ClientFunc {
 	return func(c *Client) {
 		c.timeout = to
+	}
+}
+
+// WithConnectTimeout is a functional opt to limit the maximum time allowed to
+// establish a connection, including the TLS handshake.
+func WithConnectTimeout(to time.Duration) ClientFunc {
+	return func(c *Client) {
+		c.connectTimeout = to
+	}
+}
+
+// WithResponseTimeout is a functional opt to limit the time spent waiting
+// for the server to start responding once the request has been sent.
+func WithResponseTimeout(to time.Duration) ClientFunc {
+	return func(c *Client) {
+		c.responseTimeout = to
 	}
 }
 
@@ -361,8 +382,10 @@ func (c *Client) doRequest(ctx context.Context, req *http.Request) (*http.Respon
 		}
 	}()
 
-	httpClient := &http.Client{Transport: c.transport}
-
+	httpClient := &http.Client{
+		Transport: c.transport,
+		Timeout:   c.timeout,
+	}
 	return httpClient.Do(req.WithContext(ctx))
 }
 
