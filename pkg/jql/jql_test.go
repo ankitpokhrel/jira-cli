@@ -259,7 +259,42 @@ func TestJQL(t *testing.T) {
 				})
 				return jql
 			},
-			expected: "project=\"TEST\" AND type=\"Story\" AND resolution=\"Done\" AND summary !~ cli AND priority = high",
+			expected: "project=\"TEST\" AND type=\"Story\" AND resolution=\"Done\" AND (summary !~ cli AND priority = high)",
+		},
+		{
+			name: "it groups raw jql containing OR so that it doesn't escape other filters",
+			initialize: func() *JQL {
+				jql := NewJQL("TEST")
+				jql.Raw("labels = a OR labels = b")
+				jql.And(func() {
+					jql.In("status", "To Do")
+				})
+				return jql
+			},
+			expected: "project=\"TEST\" AND (labels = a OR labels = b) AND status IN (\"To Do\")",
+		},
+		{
+			name: "it groups raw jql containing OR and project filter",
+			initialize: func() *JQL {
+				jql := NewJQL("TEST")
+				jql.Raw("project = TEST1 OR project = TEST2")
+				jql.And(func() {
+					jql.In("status", "To Do")
+				})
+				return jql
+			},
+			expected: "(project = TEST1 OR project = TEST2) AND status IN (\"To Do\")",
+		},
+		{
+			name: "it ignores empty raw jql",
+			initialize: func() *JQL {
+				jql := NewJQL("TEST")
+				jql.And(func() {
+					jql.FilterBy("type", "Story").Raw("  ")
+				})
+				return jql
+			},
+			expected: "project=\"TEST\" AND type=\"Story\"",
 		},
 		{
 			name: "it queries with raw jql and project filter",
@@ -273,7 +308,7 @@ func TestJQL(t *testing.T) {
 				})
 				return jql
 			},
-			expected: "type=\"Story\" AND resolution=\"Done\" AND summary !~ cli AND project = TEST1",
+			expected: "type=\"Story\" AND resolution=\"Done\" AND (summary !~ cli AND project = TEST1)",
 		},
 		{
 			name: "it queries with raw jql and or filter",
@@ -285,7 +320,7 @@ func TestJQL(t *testing.T) {
 				})
 				return jql
 			},
-			expected: "project=\"TEST\" OR type=\"Story\" OR summary ~ cli",
+			expected: "project=\"TEST\" OR type=\"Story\" OR (summary ~ cli)",
 		},
 		{
 			name: "it queries with raw jql and project filter in or condition",
@@ -297,7 +332,7 @@ func TestJQL(t *testing.T) {
 				})
 				return jql
 			},
-			expected: "type=\"Story\" OR summary ~ cli AND project IN (TEST1,TEST2)",
+			expected: "type=\"Story\" OR (summary ~ cli AND project IN (TEST1,TEST2))",
 		},
 	}
 
