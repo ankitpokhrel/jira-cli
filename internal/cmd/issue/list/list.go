@@ -92,6 +92,9 @@ func loadList(cmd *cobra.Command, args []string) {
 	debug, err := cmd.Flags().GetBool("debug")
 	cmdutil.ExitIfError(err)
 
+	plain, err := cmd.Flags().GetBool("plain")
+	cmdutil.ExitIfError(err)
+
 	pk, err := cmd.Flags().GetString("parent")
 	cmdutil.ExitIfError(err)
 
@@ -128,8 +131,10 @@ func loadList(cmd *cobra.Command, args []string) {
 	cmdutil.ExitIfError(err)
 
 	if len(issues) == 0 {
-		fmt.Println()
-		cmdutil.Failed("No result found for given query in project %q", project)
+		if !plain {
+			fmt.Println()
+			cmdutil.Failed("No result found for given query in project %q", project)
+		}
 		return
 	}
 
@@ -140,9 +145,6 @@ func loadList(cmd *cobra.Command, args []string) {
 		outputRawJSON(issues)
 		return
 	}
-
-	plain, err := cmd.Flags().GetBool("plain")
-	cmdutil.ExitIfError(err)
 
 	delimiter, err := cmd.Flags().GetString("delimiter")
 	cmdutil.ExitIfError(err)
