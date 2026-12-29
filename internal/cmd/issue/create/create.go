@@ -127,10 +127,14 @@ func create(cmd *cobra.Command, _ []string) {
 		}
 		cr.ForProjectType(projectType)
 		cr.ForInstallationType(installation)
-		if configuredCustomFields, err := cmdcommon.GetConfiguredCustomFields(); err == nil {
-			cmdcommon.ValidateCustomFields(cr.CustomFields, configuredCustomFields)
-			cr.WithCustomFields(configuredCustomFields)
+		customFields, err := cmdcommon.GetCustomFields(client, cr.CustomFields)
+		if err != nil {
+			return nil, err
 		}
+		if err := cmdcommon.ValidateCustomFields(cr.CustomFields, customFields); err != nil {
+			return nil, err
+		}
+		cr.WithCustomFields(customFields)
 
 		if handle := cmdutil.GetSubtaskHandle(params.IssueType, cc.issueTypes); handle != "" {
 			cr.SubtaskField = handle

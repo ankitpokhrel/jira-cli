@@ -2,6 +2,7 @@ package jira
 
 import (
 	"encoding/json"
+	"strings"
 )
 
 const (
@@ -149,6 +150,15 @@ type IssueTypeField struct {
 		Items    string `json:"items,omitempty"`
 	} `json:"schema"`
 	FieldID string `json:"fieldId,omitempty"`
+}
+
+// Matches reports whether key refers to the field, either by its ID or by its
+// name lowercased with spaces replaced by dashes.
+func (f IssueTypeField) Matches(key string) bool {
+	key = strings.ToLower(key)
+	name := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(f.Name)), " ", "-")
+
+	return key == strings.ToLower(f.Key) || key == name
 }
 
 // IssueType holds issue type info.

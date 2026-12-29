@@ -162,10 +162,14 @@ func edit(cmd *cobra.Command, args []string) {
 			CustomFields:    params.customFields,
 			SkipNotify:      params.skipNotify,
 		}
-		if configuredCustomFields, err := cmdcommon.GetConfiguredCustomFields(); err == nil {
-			cmdcommon.ValidateCustomFields(edr.CustomFields, configuredCustomFields)
-			edr.WithCustomFields(configuredCustomFields)
+		customFields, err := cmdcommon.GetCustomFields(client, edr.CustomFields)
+		if err != nil {
+			return err
 		}
+		if err := cmdcommon.ValidateCustomFields(edr.CustomFields, customFields); err != nil {
+			return err
+		}
+		edr.WithCustomFields(customFields)
 
 		return client.Edit(params.issueKey, &edr)
 	}()
