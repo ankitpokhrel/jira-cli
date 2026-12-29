@@ -6,13 +6,17 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"charm.land/glamour/v2"
+	"charm.land/glamour/v2/styles"
+	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
-	"github.com/charmbracelet/glamour"
 	"github.com/fatih/color"
+	"github.com/mattn/go-isatty"
 	"github.com/mgutz/ansi"
 	"github.com/rivo/tview"
 
@@ -92,9 +96,31 @@ func ValidSprintColumns() []string {
 // MDRenderer constructs markdown renderer.
 func MDRenderer() (*glamour.TermRenderer, error) {
 	return glamour.NewTermRenderer(
-		glamour.WithEnvironmentConfig(),
+		glamour.WithStylePath(mdStyle()),
 		glamour.WithWordWrap(wordWrap),
 	)
+}
+
+// mdStyle preserves Glamour v1's automatic style selection. Glamour v2
+// defaults to dark and no longer chooses a no-color style for piped output.
+func mdStyle() string {
+	if style := os.Getenv("GLAMOUR_STYLE"); style != "" && style != "auto" {
+		return style
+	}
+	if tui.IsNotTTY() {
+		return styles.NoTTYStyle
+	}
+
+	// On Unix, Lip Gloss only queries the background when stdin and stdout
+	// are both terminals. We use stdout when stdin was redirected.
+	in := os.Stdin
+	if runtime.GOOS != "windows" && !isatty.IsTerminal(in.Fd()) {
+		in = os.Stdout
+	}
+	if lipgloss.HasDarkBackground(in, os.Stdout) {
+		return styles.DarkStyle
+	}
+	return styles.LightStyle
 }
 
 func formatDateTime(dt, format, tz string) string {
