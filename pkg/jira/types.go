@@ -2,6 +2,7 @@ package jira
 
 import (
 	"encoding/json"
+	"strings"
 )
 
 const (
@@ -126,6 +127,40 @@ type IssueFields struct {
 	} `json:"issueLinks"`
 	Created string `json:"created"`
 	Updated string `json:"updated"`
+
+	// Custom holds the raw values of the custom fields (customfield_*) returned by the API,
+	// keyed by field ID. It is not part of the JSON output.
+	Custom map[string]json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON decodes an issue and captures its custom fields.
+func (i *Issue) UnmarshalJSON(data []byte) error {
+	type plain Issue
+
+	var out plain
+	if err := json.Unmarshal(data, &out); err != nil {
+		return err
+	}
+
+	var raw struct {
+		Fields map[string]json.RawMessage `json:"fields"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	for k, v := range raw.Fields {
+		if !strings.HasPrefix(k, "customfield_") {
+			continue
+		}
+		if out.Fields.Custom == nil {
+			out.Fields.Custom = make(map[string]json.RawMessage)
+		}
+		out.Fields.Custom[k] = v
+	}
+
+	*i = Issue(out)
+
+	return nil
 }
 
 // Field holds field info.
