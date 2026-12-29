@@ -238,6 +238,7 @@ func TestIssueDetailsWithV2Description(t *testing.T) {
 	}
 	actual := issue.String()
 
+	assert.NotContains(t, b.String(), "\x1b]8;")
 	assert.Equal(t, tui.TextData(expected), tui.TextData(actual))
 }
 
