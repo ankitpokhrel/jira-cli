@@ -170,6 +170,24 @@ Story,TEST-2,This is another test,Open,,Person A,Normal,,2020-12-13 14:05:20,202
 	assert.Equal(t, expected, b.String())
 }
 
+func TestIssueCSVPreservesBracketsInSummary(t *testing.T) {
+	var b bytes.Buffer
+
+	issue := IssueList{
+		Data: []*jira.Issue{
+			{Key: "TEST-1", Fields: jira.IssueFields{Summary: "[BUG] Login, retry"}},
+		},
+		Display: DisplayFormat{
+			CSV:     true,
+			Columns: []string{"key", "summary"},
+		},
+	}
+	assert.NoError(t, issue.renderCSV(&b))
+	assert.Equal(t, `KEY,SUMMARY
+TEST-1,"[BUG] Login, retry"
+`, b.String())
+}
+
 func TestIssueRenderInCSVFormatWithoutHeaders(t *testing.T) {
 	var b bytes.Buffer
 

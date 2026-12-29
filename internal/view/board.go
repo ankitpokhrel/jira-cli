@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
@@ -46,7 +47,7 @@ func (b Board) Render() error {
 	b.printHeader()
 
 	for _, d := range b.data {
-		_, _ = fmt.Fprintf(b.writer, "%d\t%s\t%s\n", d.ID, prepareTitle(d.Name), d.Type)
+		_, _ = fmt.Fprintf(b.writer, "%d\t%s\t%s\n", d.ID, strings.TrimSpace(d.Name), d.Type)
 	}
 	if _, ok := b.writer.(*tabwriter.Writer); ok {
 		err := b.writer.(*tabwriter.Writer).Flush()

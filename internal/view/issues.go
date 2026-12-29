@@ -214,7 +214,11 @@ func (l *IssueList) assignColumns(columns []string, issue *jira.Issue) []string 
 		case fieldKey:
 			bucket = append(bucket, issue.Key)
 		case fieldSummary:
-			bucket = append(bucket, prepareTitle(issue.Fields.Summary))
+			summary := prepareTitle(issue.Fields.Summary)
+			if l.Display.CSV {
+				summary = strings.TrimSpace(issue.Fields.Summary)
+			}
+			bucket = append(bucket, summary)
 		case fieldStatus:
 			bucket = append(bucket, issue.Fields.Status.Name)
 		case fieldAssignee:
