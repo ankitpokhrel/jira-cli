@@ -13,6 +13,14 @@ func ToJiraMD(md string) string {
 		return md
 	}
 
+	var code listCode
+	if wiki, ok := code.restore(render(code.extract(md))); ok {
+		return wiki
+	}
+	return render(md)
+}
+
+func render(md string) string {
 	renderer := &cf.Renderer{Flags: cf.IgnoreMacroEscaping}
 	r := bf.New(bf.WithRenderer(renderer), bf.WithExtensions(bf.CommonExtensions))
 
