@@ -302,8 +302,8 @@ func isValidDate(date string) (time.Time, string, bool) {
 	supportedFormats := []string{
 		"2006-01-02",
 		"2006/01/02",
-		"2006-01-02 03:04",
-		"2006/01/02 03:04",
+		"2006-01-02 15:04",
+		"2006/01/02 15:04",
 	}
 	for _, format := range supportedFormats {
 		dt, err := time.Parse(format, date)

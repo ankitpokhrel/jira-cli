@@ -336,6 +336,19 @@ func TestIssueGet(t *testing.T) {
 				`ORDER BY lastViewed ASC`,
 		},
 		{
+			name: "query with created and updated filter with time",
+			initialize: func() *Issue {
+				i, err := NewIssue("TEST", &issueFlagParser{created: "2020-12-31 14:30", updated: "2020/12/31 00:15"})
+				assert.NoError(t, err)
+				return i
+			},
+			expected: `project="TEST" AND issue IN issueHistory() AND issue IN watchedIssues() AND ` +
+				`type="test" AND resolution="test" AND priority="test" AND reporter="test" AND assignee="test" AND component="test" ` +
+				`AND parent="test" AND createdDate>="2020-12-31 14:30" AND createdDate<"2021-01-01 14:30" ` +
+				`AND updatedDate>="2020/12/31 00:15" AND updatedDate<"2021/01/01 00:15" ` +
+				`ORDER BY lastViewed ASC`,
+		},
+		{
 			name: "created and updated filter with incorrect date format",
 			initialize: func() *Issue {
 				i, err := NewIssue("TEST", &issueFlagParser{created: "2020-15-31", updated: "2020-12-31 10:30:30"})
