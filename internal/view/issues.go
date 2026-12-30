@@ -1,9 +1,11 @@
 package view
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -21,6 +23,7 @@ type DisplayFormat struct {
 	NoHeaders    bool
 	NoTruncate   bool
 	Columns      []string
+	CustomFields []jira.IssueTypeField // Configured custom fields that can be used as columns.
 	FixedColumns uint
 	Comments     uint
 	TableStyle   tui.TableStyle
@@ -156,6 +159,31 @@ func (*IssueList) validColumnsMap() map[string]struct{} {
 	return out
 }
 
+// customColumnsMap maps the upper-cased custom field identifiers to the field.
+// A field can be referred by its ID (customfield_10001), its name (Story Points)
+// or its hyphenated name (story-points). Built-in columns take precedence.
+func (l *IssueList) customColumnsMap() map[string]jira.IssueTypeField {
+	out := make(map[string]jira.IssueTypeField, len(l.Display.CustomFields)*3)
+
+	for _, cf := range l.Display.CustomFields {
+		name := strings.ToUpper(strings.TrimSpace(cf.Name))
+		for _, id := range []string{
+			strings.ToUpper(cf.Key),
+			name,
+			strings.ReplaceAll(name, " ", "-"),
+		} {
+			if id == "" {
+				continue
+			}
+			if _, ok := out[id]; !ok {
+				out[id] = cf
+			}
+		}
+	}
+
+	return out
+}
+
 func (l *IssueList) header() []string {
 	if len(l.Display.Columns) == 0 {
 		validColumns := ValidIssueColumns()
@@ -171,10 +199,13 @@ func (l *IssueList) header() []string {
 	)
 
 	columnsMap := l.validColumnsMap()
+	customMap := l.customColumnsMap()
 	for _, c := range l.Display.Columns {
-		c = strings.ToUpper(c)
+		c = strings.ToUpper(strings.TrimSpace(c))
 		if _, ok := columnsMap[c]; ok {
-			headers = append(headers, strings.ToUpper(c))
+			headers = append(headers, c)
+		} else if cf, ok := customMap[c]; ok {
+			headers = append(headers, strings.ToUpper(cf.Name))
 		}
 		if c == fieldKey {
 			hasKeyCol = true
@@ -207,6 +238,14 @@ func (l *IssueList) data() tui.TableData {
 func (l *IssueList) assignColumns(columns []string, issue *jira.Issue) []string {
 	var bucket []string
 
+	customByName := make(map[string]jira.IssueTypeField, len(l.Display.CustomFields))
+	for _, cf := range l.Display.CustomFields {
+		name := strings.ToUpper(strings.TrimSpace(cf.Name))
+		if _, ok := customByName[name]; !ok {
+			customByName[name] = cf
+		}
+	}
+
 	for _, column := range columns {
 		switch column {
 		case fieldType:
@@ -231,8 +270,82 @@ func (l *IssueList) assignColumns(columns []string, issue *jira.Issue) []string 
 			bucket = append(bucket, formatDateTime(issue.Fields.Updated, jira.RFC3339, l.Display.Timezone))
 		case fieldLabels:
 			bucket = append(bucket, strings.Join(issue.Fields.Labels, ","))
+		default:
+			val := ""
+			if cf, ok := customByName[column]; ok {
+				val = formatCustomFieldValue(issue.Fields.Custom[cf.Key])
+			}
+			bucket = append(bucket, val)
 		}
 	}
 
 	return bucket
+}
+
+// formatCustomFieldValue converts a raw custom field value to a single-line string.
+func formatCustomFieldValue(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return ""
+	}
+
+	return strings.TrimSpace(strings.Join(strings.Fields(flattenCustomValue(v)), " "))
+}
+
+func flattenCustomValue(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case bool:
+		return strconv.FormatBool(t)
+	case float64:
+		return strconv.FormatFloat(t, 'f', -1, 64)
+	case []any:
+		parts := make([]string, 0, len(t))
+		for _, e := range t {
+			if s := flattenCustomValue(e); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, ",")
+	case map[string]any:
+		// Atlassian document format.
+		if c, ok := t["content"]; ok {
+			return flattenADF(c)
+		}
+		// Select, user, version, and similar object fields.
+		for _, k := range []string{"value", "displayName", "name", "key"} {
+			if s, ok := t[k].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+
+	return ""
+}
+
+func flattenADF(v any) string {
+	switch t := v.(type) {
+	case []any:
+		var sb strings.Builder
+		for _, e := range t {
+			sb.WriteString(flattenADF(e))
+		}
+		return sb.String()
+	case map[string]any:
+		if s, ok := t["text"].(string); ok {
+			return s
+		}
+		if c, ok := t["content"]; ok {
+			return flattenADF(c) + " "
+		}
+	}
+
+	return ""
 }

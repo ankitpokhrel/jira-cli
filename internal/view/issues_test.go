@@ -2,6 +2,7 @@ package view
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -238,4 +239,39 @@ func getIssues() []*jira.Issue {
 			},
 		},
 	}
+}
+
+func TestIssueDataCustomColumns(t *testing.T) {
+	var iss jira.Issue
+	assert.NoError(t, json.Unmarshal([]byte(`{
+		"key": "TEST-1",
+		"fields": {
+			"summary": "x",
+			"customfield_10016": 5,
+			"customfield_10020": {"value": "High"},
+			"customfield_10021": [{"name": "a"}, {"name": "b"}],
+			"customfield_10022": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "hello"}]}]},
+			"customfield_10023": null
+		}
+	}`), &iss))
+
+	l := IssueList{
+		Data: []*jira.Issue{&iss},
+		Display: DisplayFormat{
+			Columns: []string{"key", "story-points", "customfield_10020", "Team", "notes", "empty", "unknown"},
+			CustomFields: []jira.IssueTypeField{
+				{Name: "Story Points", Key: "customfield_10016"},
+				{Name: "Risk", Key: "customfield_10020"},
+				{Name: "Team", Key: "customfield_10021"},
+				{Name: "Notes", Key: "customfield_10022"},
+				{Name: "Empty", Key: "customfield_10023"},
+			},
+		},
+	}
+
+	expected := tui.TableData{
+		{"KEY", "STORY POINTS", "RISK", "TEAM", "NOTES", "EMPTY"},
+		{"TEST-1", "5", "High", "a,b", "hello", ""},
+	}
+	assert.Equal(t, expected, l.data())
 }

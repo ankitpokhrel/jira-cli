@@ -11,6 +11,7 @@ import (
 
 	"github.com/ankitpokhrel/jira-cli/api"
 	"github.com/ankitpokhrel/jira-cli/internal/cmd/issue/list"
+	"github.com/ankitpokhrel/jira-cli/internal/cmdcommon"
 	"github.com/ankitpokhrel/jira-cli/internal/cmdutil"
 	"github.com/ankitpokhrel/jira-cli/internal/query"
 	"github.com/ankitpokhrel/jira-cli/internal/view"
@@ -158,6 +159,9 @@ func singleSprintView(sprintQuery *query.Sprint, flags query.FlagParser, boardID
 		)
 	}
 
+	customFields, err := cmdcommon.GetConfiguredCustomFields()
+	cmdutil.ExitIfError(err)
+
 	v := view.IssueList{
 		Project:    project,
 		Server:     server,
@@ -179,8 +183,9 @@ func singleSprintView(sprintQuery *query.Sprint, flags query.FlagParser, boardID
 				}
 				return []string{}
 			}(),
-			TableStyle: cmdutil.GetTUIStyleConfig(),
-			Timezone:   viper.GetString("timezone"),
+			CustomFields: customFields,
+			TableStyle:   cmdutil.GetTUIStyleConfig(),
+			Timezone:     viper.GetString("timezone"),
 		},
 	}
 

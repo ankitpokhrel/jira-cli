@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/ankitpokhrel/jira-cli/api"
+	"github.com/ankitpokhrel/jira-cli/internal/cmdcommon"
 	"github.com/ankitpokhrel/jira-cli/internal/cmdutil"
 	"github.com/ankitpokhrel/jira-cli/internal/query"
 	"github.com/ankitpokhrel/jira-cli/internal/view"
@@ -169,6 +170,9 @@ func loadList(cmd *cobra.Command, args []string) {
 		comments = max(numComments, 1)
 	}
 
+	customFields, err := cmdcommon.GetConfiguredCustomFields()
+	cmdutil.ExitIfError(err)
+
 	v := view.IssueList{
 		Project: project,
 		Server:  server,
@@ -190,8 +194,9 @@ func loadList(cmd *cobra.Command, args []string) {
 				}
 				return []string{}
 			}(),
-			TableStyle: cmdutil.GetTUIStyleConfig(),
-			Timezone:   viper.GetString("timezone"),
+			CustomFields: customFields,
+			TableStyle:   cmdutil.GetTUIStyleConfig(),
+			Timezone:     viper.GetString("timezone"),
 		},
 	}
 
@@ -257,7 +262,8 @@ func SetFlags(cmd *cobra.Command) {
 
 	if cmd.HasParent() && cmd.Parent().Name() != "sprint" {
 		cmd.Flags().String("columns", "", "Comma separated list of columns to display in the plain mode.\n"+
-			fmt.Sprintf("Accepts: %s", strings.Join(view.ValidIssueColumns(), ", ")))
+			fmt.Sprintf("Accepts: %s", strings.Join(view.ValidIssueColumns(), ", "))+
+			"\nConfigured custom fields are also accepted by name, hyphenated name, or ID, eg: story-points,customfield_10016")
 		cmd.Flags().Uint("fixed-columns", 1, "Number of fixed columns in the interactive mode")
 	}
 }
