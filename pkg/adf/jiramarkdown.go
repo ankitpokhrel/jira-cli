@@ -2,6 +2,7 @@ package adf
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -18,6 +19,8 @@ const (
 	panelTypeSuccess = "success"
 	panelTypeWarning = "warning"
 )
+
+var accountIDRegex = regexp.MustCompile(`^[A-Za-z0-9:_-]+$`)
 
 // JiraMarkdownTranslator is a jira markdown translator.
 type JiraMarkdownTranslator struct {
@@ -44,6 +47,9 @@ func NewJiraMarkdownTranslator() *JiraMarkdownTranslator {
 
 // Open implements TagOpener interface.
 func (tr *JiraMarkdownTranslator) Open(n Connector, d int) string {
+	if m := userMention(n); m != "" {
+		return " " + m
+	}
 	return tr.MarkdownTranslator.Open(n, d)
 }
 
@@ -89,4 +95,21 @@ func nodePanelOpenHook(n Connector) string {
 
 func nodePanelCloseHook(Connector) string {
 	return "{panel}\n"
+}
+
+// userMention returns a mention in the Jira wiki markup, or an empty string if
+// the node doesn't mention a user, eg: @here and @all.
+func userMention(n Connector) string {
+	if n.GetType() != InlineNodeMention {
+		return ""
+	}
+	attrs, ok := n.GetAttributes().(map[string]any)
+	if !ok || attrs["userType"] == "SPECIAL" {
+		return ""
+	}
+	id, _ := attrs["id"].(string)
+	if !accountIDRegex.MatchString(id) {
+		return ""
+	}
+	return fmt.Sprintf("[~accountid:%s]", id)
 }
