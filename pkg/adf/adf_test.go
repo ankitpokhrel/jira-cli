@@ -39,3 +39,32 @@ func TestADFReplaceAll(t *testing.T) {
 	assert.False(t, strings.Contains(string(dump), "Prefix:"))
 	assert.True(t, strings.Contains(string(dump), "Replaced:"))
 }
+
+func TestJiraMarkdownMention(t *testing.T) {
+	cases := []struct {
+		name     string
+		attrs    string
+		expected string
+	}{
+		{"user", `{"id": "557058:f58131cb-b67d", "text": "@Person A"}`, "Ask [~accountid:557058:f58131cb-b67d] first\n\n"},
+		{"app", `{"id": "5b10ac8d", "text": "@Bot", "userType": "APP"}`, "Ask [~accountid:5b10ac8d] first\n\n"},
+		{"everyone", `{"id": "all", "text": "@all", "userType": "SPECIAL"}`, "Ask @@all first\n\n"},
+		{"not an account id", `{"id": "ari:cloud:identity::team/1", "text": "@Team"}`, "Ask @@Team first\n\n"},
+		{"no id", `{"text": "@Person A"}`, "Ask @@Person A first\n\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var doc ADF
+
+			err := json.Unmarshal([]byte(`{"version": 1, "type": "doc", "content": [{"type": "paragraph", "content": [
+				{"type": "text", "text": "Ask "},
+				{"type": "mention", "attrs": `+tc.attrs+`},
+				{"type": "text", "text": " first"}
+			]}]}`), &doc)
+			assert.NoError(t, err)
+
+			assert.Equal(t, tc.expected, NewTranslator(&doc, NewJiraMarkdownTranslator()).Translate())
+		})
+	}
+}

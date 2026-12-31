@@ -16,7 +16,12 @@ func ToJiraMD(md string) string {
 	renderer := &cf.Renderer{Flags: cf.IgnoreMacroEscaping}
 	r := bf.New(bf.WithRenderer(renderer), bf.WithExtensions(bf.CommonExtensions))
 
-	return string(renderer.Render(r.Parse([]byte(md))))
+	var m mentions
+
+	doc := r.Parse([]byte(m.hide(md)))
+	m.restoreLiterals(doc)
+
+	return m.restore(string(renderer.Render(doc)))
 }
 
 // FromJiraMD translates Jira flavored markdown to CommonMark.

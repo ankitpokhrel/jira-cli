@@ -518,6 +518,10 @@ $ jira issue comment add ISSUE-1 "My comment body"
 # Same as above but as an internal comment
 $ jira issue comment add ISSUE-1 "My comment body" --internal
 
+# Mention a user by username (on-premise) or account id (cloud)
+$ jira issue comment add ISSUE-1 "Could you take a look, [~username]?"
+$ jira issue comment add ISSUE-1 "Could you take a look, [~accountid:5b10ac8d82e05b22cc7d4ef5]?"
+
 # Load comment from template file
 $ jira issue comment add ISSUE-1 --template /path/to/template.tmpl
 
