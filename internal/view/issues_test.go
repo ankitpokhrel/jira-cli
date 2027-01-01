@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/ankitpokhrel/jira-cli/internal/testutil"
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
 	"github.com/ankitpokhrel/jira-cli/pkg/tui"
 )
@@ -146,6 +147,78 @@ TEST-1	Bug	Done	2020-12-13 14:05:20
 TEST-2	Story	Open	2020-12-13 14:05:20
 `
 	assert.Equal(t, expected, b.String())
+}
+
+func TestIssueRenderInPlainViewWithoutKeyColumn(t *testing.T) {
+	var b bytes.Buffer
+
+	issue := IssueList{
+		Project: "TEST",
+		Server:  "https://test.local",
+		Data:    getIssues(),
+		Display: DisplayFormat{
+			Plain:     true,
+			NoHeaders: false,
+			Columns:   []string{"type"},
+		},
+	}
+	assert.NoError(t, issue.renderPlain(&b, "\t"))
+
+	expected := `TYPE
+Bug
+Story
+`
+	assert.Equal(t, expected, b.String())
+}
+
+func TestIssueRenderNonTTYMatchesPlainView(t *testing.T) {
+	issue := IssueList{
+		Project: "TEST",
+		Server:  "https://test.local",
+		Data:    getIssues(),
+		Display: DisplayFormat{
+			Columns: []string{"type"},
+		},
+	}
+	out := testutil.CaptureStdout(t, func() {
+		assert.NoError(t, issue.Render())
+	})
+	assert.Equal(t, "TYPE\nBug\nStory\n", out)
+}
+
+func TestIssueHeader(t *testing.T) {
+	tests := []struct {
+		name     string
+		display  DisplayFormat
+		expected []string
+	}{
+		{
+			name:     "tui prepends key",
+			display:  DisplayFormat{Columns: []string{"type", "status"}},
+			expected: []string{"KEY", "TYPE", "STATUS"},
+		},
+		{
+			name:     "plain keeps requested columns",
+			display:  DisplayFormat{Plain: true, Columns: []string{"type", "status"}},
+			expected: []string{"TYPE", "STATUS"},
+		},
+		{
+			name:     "csv keeps requested columns",
+			display:  DisplayFormat{CSV: true, Columns: []string{"type", "status"}},
+			expected: []string{"TYPE", "STATUS"},
+		},
+		{
+			name:     "invalid columns fall back to default plain columns",
+			display:  DisplayFormat{Plain: true, Columns: []string{"abc"}},
+			expected: []string{"TYPE", "KEY", "SUMMARY", "STATUS"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := IssueList{Display: tc.display}
+			assert.Equal(t, tc.expected, issue.header())
+		})
+	}
 }
 
 func TestIssueRenderInCSVFormat(t *testing.T) {

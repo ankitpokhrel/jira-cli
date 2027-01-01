@@ -46,10 +46,14 @@ func (l *IssueList) Render() error {
 	}
 
 	if l.Display.Plain || tui.IsDumbTerminal() || tui.IsNotTTY() {
-		// custom delimiter is used only in plain mode, otherwise \t is used
+		// Dumb and non-tty terminals use the same plain view as --plain.
 		delimeter := "\t"
 		if l.Display.Plain {
 			delimeter = l.Display.Delimiter
+		} else {
+			plain := *l
+			plain.Display.Plain = true
+			l = &plain
 		}
 		w := tabwriter.NewWriter(os.Stdout, 0, tabWidth, 1, '\t', 0)
 		return l.renderPlain(w, delimeter)
@@ -156,13 +160,17 @@ func (*IssueList) validColumnsMap() map[string]struct{} {
 	return out
 }
 
+func (l *IssueList) defaultColumns() []string {
+	validColumns := ValidIssueColumns()
+	if l.Display.NoTruncate || !l.Display.Plain {
+		return validColumns
+	}
+	return validColumns[0:4]
+}
+
 func (l *IssueList) header() []string {
 	if len(l.Display.Columns) == 0 {
-		validColumns := ValidIssueColumns()
-		if l.Display.NoTruncate || !l.Display.Plain {
-			return validColumns
-		}
-		return validColumns[0:4]
+		return l.defaultColumns()
 	}
 
 	var (
@@ -181,9 +189,13 @@ func (l *IssueList) header() []string {
 		}
 	}
 
+	if len(headers) == 0 {
+		return l.defaultColumns()
+	}
+
 	// Key field is required in TUI to fetch relevant data later.
 	// So, we will prepend the field if it is not available.
-	if !hasKeyCol {
+	if !hasKeyCol && !l.Display.Plain && !l.Display.CSV {
 		headers = append([]string{fieldKey}, headers...)
 	}
 
