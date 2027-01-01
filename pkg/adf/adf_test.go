@@ -23,6 +23,111 @@ func TestADF(t *testing.T) {
 	assert.Equal(t, expected, tr.Translate())
 }
 
+func TestADFListCounters(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name: "second ordered list restarts numbering",
+			input: `{"version":1,"type":"doc","content":[
+				{"type":"orderedList","content":[
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]},
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"b"}]}]}
+				]},
+				{"type":"orderedList","content":[
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"c"}]}]},
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"d"}]}]}
+				]}
+			]}`,
+			expected: "1. a\n2. b\n1. c\n2. d\n",
+		},
+		{
+			name: "bullet nested inside ordered list",
+			input: `{"version":1,"type":"doc","content":[
+				{"type":"orderedList","content":[
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]},
+					{"type":"listItem","content":[
+						{"type":"paragraph","content":[{"type":"text","text":"b"}]},
+						{"type":"bulletList","content":[
+							{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"bullet"}]}]}
+						]}
+					]}
+				]}
+			]}`,
+			expected: "1. a\n2. b\n\t- bullet\n",
+		},
+		{
+			name: "outer ordered list resumes after nested bullet",
+			input: `{"version":1,"type":"doc","content":[
+				{"type":"orderedList","content":[
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]},
+					{"type":"listItem","content":[
+						{"type":"paragraph","content":[{"type":"text","text":"b"}]},
+						{"type":"bulletList","content":[
+							{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"bullet"}]}]}
+						]}
+					]},
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"c"}]}]}
+				]}
+			]}`,
+			expected: "1. a\n2. b\n\t- bullet\n3. c\n",
+		},
+		{
+			name: "outer ordered list resumes after nested ordered",
+			input: `{"version":1,"type":"doc","content":[
+				{"type":"orderedList","content":[
+					{"type":"listItem","content":[
+						{"type":"paragraph","content":[{"type":"text","text":"a"}]},
+						{"type":"orderedList","content":[
+							{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"nested1"}]}]},
+							{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"nested2"}]}]}
+						]}
+					]},
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"b"}]}]}
+				]}
+			]}`,
+			expected: "1. a\n\t1. nested1\n\t2. nested2\n2. b\n",
+		},
+		{
+			name: "ordered nested inside bullet list",
+			input: `{"version":1,"type":"doc","content":[
+				{"type":"bulletList","content":[
+					{"type":"listItem","content":[
+						{"type":"paragraph","content":[{"type":"text","text":"x"}]},
+						{"type":"orderedList","content":[
+							{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"y"}]}]},
+							{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"z"}]}]}
+						]}
+					]}
+				]}
+			]}`,
+			expected: "- x\n\t1. y\n\t2. z\n",
+		},
+		{
+			name: "ordered list starts at its order attribute",
+			input: `{"version":1,"type":"doc","content":[
+				{"type":"orderedList","attrs":{"order":3},"content":[
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"c"}]}]},
+					{"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"d"}]}]}
+				]}
+			]}`,
+			expected: "3. c\n4. d\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var adf ADF
+			assert.NoError(t, json.Unmarshal([]byte(tt.input), &adf))
+
+			tr := NewTranslator(&adf, NewMarkdownTranslator())
+			assert.Equal(t, tt.expected, tr.Translate())
+		})
+	}
+}
+
 func TestADFReplaceAll(t *testing.T) {
 	data, err := os.ReadFile("./testdata/md.json")
 	assert.NoError(t, err)

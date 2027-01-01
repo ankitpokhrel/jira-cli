@@ -21,6 +21,7 @@ type MarkdownTranslator struct {
 		depthO  int
 		depthU  int
 		counter map[int]int // each level starts with same numeric counter at the moment.
+		stack   []bool      // true for an ordered list; the top is the innermost list.
 	}
 	openHooks  nodeTypeHook
 	closeHooks nodeTypeHook
@@ -37,6 +38,7 @@ func NewMarkdownTranslator(opts ...MarkdownTranslatorOption) *MarkdownTranslator
 			depthO  int
 			depthU  int
 			counter map[int]int
+			stack   []bool
 		}{
 			ol:      make(map[int]bool),
 			ul:      make(map[int]bool),
@@ -104,20 +106,26 @@ func (tr *MarkdownTranslator) Open(n Connector, _ int) string {
 		case NodeBulletList:
 			tr.list.depthU++
 			tr.list.ul[tr.list.depthU] = true
+			tr.list.stack = append(tr.list.stack, false)
 		case NodeOrderedList:
 			tr.list.depthO++
 			tr.list.ol[tr.list.depthO] = true
+			tr.list.stack = append(tr.list.stack, true)
+			tr.list.counter[len(tr.list.stack)] = 0
+			if a, ok := attrs.(map[string]any); ok {
+				if order, ok := a["order"].(float64); ok {
+					tr.list.counter[len(tr.list.stack)] = int(order) - 1
+				}
+			}
 		case ChildNodeListItem:
-			if tr.list.ol[tr.list.depthO] {
-				for range tr.list.depthO - 1 {
-					tag.WriteString("\t")
-				}
-				tr.list.counter[tr.list.depthO]++
-				fmt.Fprintf(&tag, "%d. ", tr.list.counter[tr.list.depthO])
+			depth := len(tr.list.stack)
+			for range depth - 1 {
+				tag.WriteString("\t")
+			}
+			if depth > 0 && tr.list.stack[depth-1] {
+				tr.list.counter[depth]++
+				fmt.Fprintf(&tag, "%d. ", tr.list.counter[depth])
 			} else {
-				for range tr.list.depthU - 1 {
-					tag.WriteString("\t")
-				}
 				tag.WriteString("- ")
 			}
 		case ChildNodeTableHeader:
@@ -183,9 +191,11 @@ func (tr *MarkdownTranslator) Close(n Connector) string {
 		case NodeBulletList:
 			tr.list.ul[tr.list.depthU] = false
 			tr.list.depthU--
+			tr.list.stack = tr.list.stack[:len(tr.list.stack)-1]
 		case NodeOrderedList:
 			tr.list.ol[tr.list.depthO] = false
 			tr.list.depthO--
+			tr.list.stack = tr.list.stack[:len(tr.list.stack)-1]
 		case NodeParagraph:
 			if tr.list.ul[tr.list.depthU] || tr.list.ol[tr.list.depthO] {
 				tag.WriteString("\n")
