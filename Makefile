@@ -46,11 +46,11 @@ lint:
 		curl -sSfL https://golangci-lint.run/install.sh | \
 		sh -s -- -b "$$(go env GOPATH)/bin" v2.16.0 ; \
 	fi
-	golangci-lint run ./...
+	golangci-lint run --build-tags=test ./...
 
+TEST_FLAGS ?=
 test:
-	@go clean -testcache
-	CGO_ENABLED=1 go test -race ./...
+	CGO_ENABLED=1 go test -tags=test -race $(TEST_FLAGS) ./...
 
 ci: lint test
 
