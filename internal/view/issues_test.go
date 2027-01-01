@@ -2,6 +2,8 @@ package view
 
 import (
 	"bytes"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -170,34 +172,71 @@ Story
 	assert.Equal(t, expected, b.String())
 }
 
-func TestIssueHeaderPlainKeepsRequestedColumnsOnly(t *testing.T) {
+func TestIssueRenderNonTTYMatchesPlainView(t *testing.T) {
 	issue := IssueList{
+		Project: "TEST",
+		Server:  "https://test.local",
+		Data:    getIssues(),
 		Display: DisplayFormat{
-			Plain:   true,
-			Columns: []string{"type", "status"},
+			Columns: []string{"type"},
 		},
 	}
-	assert.Equal(t, []string{"TYPE", "STATUS"}, issue.header())
+	out := captureStdout(t, func() {
+		assert.NoError(t, issue.Render())
+	})
+	assert.Equal(t, "TYPE\nBug\nStory\n", out)
 }
 
-func TestIssueHeaderCSVKeepsRequestedColumnsOnly(t *testing.T) {
-	issue := IssueList{
-		Display: DisplayFormat{
-			CSV:     true,
-			Columns: []string{"type", "status"},
+func TestIssueHeader(t *testing.T) {
+	tests := []struct {
+		name     string
+		display  DisplayFormat
+		expected []string
+	}{
+		{
+			name:     "tui prepends key",
+			display:  DisplayFormat{Columns: []string{"type", "status"}},
+			expected: []string{"KEY", "TYPE", "STATUS"},
+		},
+		{
+			name:     "plain keeps requested columns",
+			display:  DisplayFormat{Plain: true, Columns: []string{"type", "status"}},
+			expected: []string{"TYPE", "STATUS"},
+		},
+		{
+			name:     "csv keeps requested columns",
+			display:  DisplayFormat{CSV: true, Columns: []string{"type", "status"}},
+			expected: []string{"TYPE", "STATUS"},
+		},
+		{
+			name:     "invalid columns fall back to default plain columns",
+			display:  DisplayFormat{Plain: true, Columns: []string{"abc"}},
+			expected: []string{"TYPE", "KEY", "SUMMARY", "STATUS"},
 		},
 	}
-	assert.Equal(t, []string{"TYPE", "STATUS"}, issue.header())
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			issue := IssueList{Display: tc.display}
+			assert.Equal(t, tc.expected, issue.header())
+		})
+	}
 }
 
-func TestIssueHeaderTUIStillPrependsKey(t *testing.T) {
-	issue := IssueList{
-		Display: DisplayFormat{
-			Plain:   false,
-			Columns: []string{"type", "status"},
-		},
-	}
-	assert.Equal(t, []string{"KEY", "TYPE", "STATUS"}, issue.header())
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	assert.NoError(t, err)
+	orig := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = orig }()
+
+	fn()
+	assert.NoError(t, w.Close())
+	out, err := io.ReadAll(r)
+	assert.NoError(t, err)
+	assert.NoError(t, r.Close())
+	return string(out)
 }
 
 func TestIssueRenderInCSVFormat(t *testing.T) {
