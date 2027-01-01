@@ -19,7 +19,7 @@ func TestReleaseRender(t *testing.T) {
 
 	data := []*jira.ProjectVersion{
 		{ID: "1000", Name: "First", Released: true, Description: "Release A"},
-		{ID: "1001", Name: "Second", Released: false, Description: "Release B"},
+		{ID: "1001", Name: "[beta] Second", Released: false, Description: "Release B"},
 		{ID: "1002", Name: "Third", Released: false, Description: "Release C"},
 	}
 	project := NewRelease(data, WithReleaseWriter(&b))
@@ -27,7 +27,7 @@ func TestReleaseRender(t *testing.T) {
 
 	expected := `ID	NAME	RELEASED	DESCRIPTION
 1000	First	true	Release A
-1001	Second	false	Release B
+1001	[beta] Second	false	Release B
 1002	Third	false	Release C
 `
 	assert.Equal(t, expected, b.String())

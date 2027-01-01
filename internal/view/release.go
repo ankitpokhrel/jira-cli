@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
@@ -50,7 +51,7 @@ func (r Release) Render() error {
 		if d.Description != nil {
 			desc = fmt.Sprint(d.Description)
 		}
-		_, _ = fmt.Fprintf(r.writer, "%v\t%v\t%v\t%v\n", d.ID, prepareTitle(d.Name), d.Released, desc)
+		_, _ = fmt.Fprintf(r.writer, "%v\t%v\t%v\t%v\n", d.ID, strings.TrimSpace(d.Name), d.Released, desc)
 	}
 	if _, ok := r.writer.(*tabwriter.Writer); ok {
 		err := r.writer.(*tabwriter.Writer).Flush()
