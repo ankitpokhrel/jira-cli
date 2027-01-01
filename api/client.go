@@ -163,6 +163,26 @@ func ProxySearch(c *jira.Client, jql string, from, limit uint) (*jira.SearchResu
 	return issues, err
 }
 
+// ProxySprintIssues fetches issues in the given sprint based on configured installation type.
+// Jira cloud retires the agile endpoint on 30 January 2027, on-premise installations keep it.
+// Defaults to the cloud endpoint if installation type is not defined in the config.
+func ProxySprintIssues(c *jira.Client, sprintID int, jql string, from, limit uint) (*jira.SearchResult, error) {
+	if viper.GetString("installation") == jira.InstallationTypeLocal {
+		return c.SprintIssues(sprintID, jql, from, limit)
+	}
+	return c.SprintIssuesCloud(sprintID, jql, from, limit)
+}
+
+// ProxyEpicIssues fetches issues in the given epic based on configured installation type.
+// Jira cloud retires the agile endpoint on 30 January 2027, on-premise installations keep it.
+// Defaults to the cloud endpoint if installation type is not defined in the config.
+func ProxyEpicIssues(c *jira.Client, key, jql string, from, limit uint) (*jira.SearchResult, error) {
+	if viper.GetString("installation") == jira.InstallationTypeLocal {
+		return c.EpicIssues(key, jql, from, limit)
+	}
+	return c.EpicIssuesCloud(key, jql, from, limit)
+}
+
 // ProxyAssignIssue uses either a v2 or v3 version of the PUT /issue/{key}/assignee
 // endpoint to assign an issue to the user.
 // Defaults to v3 if installation type is not defined in the config.

@@ -35,6 +35,10 @@ const (
 	baseURLv2 = "/rest/api/2"
 	baseURLv1 = "/rest/agile/1.0"
 
+	// baseURLSoftware serves the cloud-only replacements of the agile endpoints that
+	// list issues. See https://developer.atlassian.com/changelog/#CHANGE-3193.
+	baseURLSoftware = "/rest/software/1.0"
+
 	apiVersion2 = "v2"
 	apiVersion3 = "v3"
 )
