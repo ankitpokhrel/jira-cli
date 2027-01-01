@@ -82,6 +82,27 @@ func TestCreate(t *testing.T) {
 	assert.Error(t, &ErrUnexpectedResponse{}, err)
 }
 
+func TestCreateWithoutDescription(t *testing.T) {
+	expectedBody := `{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Task"},` +
+		`"summary":"Test task","customfield_10001":"Task details"}}`
+	testServer := createTestServer{code: http.StatusCreated}
+	server := testServer.serve(t, expectedBody)
+	defer server.Close()
+
+	client := NewClient(Config{Server: server.URL}, WithTimeout(3*time.Second))
+	req := CreateRequest{
+		Project:      "TEST",
+		IssueType:    "Task",
+		Summary:      "Test task",
+		Body:         "",
+		CustomFields: map[string]string{"task-details": "Task details"},
+	}
+	req.WithCustomFields([]IssueTypeField{{Name: "Task Details", Key: "customfield_10001"}})
+
+	_, err := client.CreateV2(&req)
+	assert.NoError(t, err)
+}
+
 func TestCreateSubtask(t *testing.T) {
 	expectedBody := `{"update":{},"fields":{"project":{"key":"TEST"},"issuetype":{"name":"Sub-task"},` +
 		`"parent":{"key":"TEST-123"},"summary":"Test sub-task","description":"Test description"}}`
