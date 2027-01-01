@@ -58,6 +58,12 @@ type TagOpenerCloser interface {
 	TagCloser
 }
 
+// TextTranslator is implemented by translators that write the text of a node
+// on their own. The text is sanitized for display otherwise.
+type TextTranslator interface {
+	Text(s string) string
+}
+
 // Connector is a connector interface.
 type Connector interface {
 	GetType() NodeType
@@ -219,7 +225,7 @@ func (a *Translator) visit(n *Node, depth int) {
 			}
 		}
 
-		tag.WriteString(sanitize(n.Text))
+		tag.WriteString(a.text(n.Text))
 
 		// Close tags in reverse order.
 		for i := len(opened) - 1; i >= 0; i-- {
@@ -231,6 +237,13 @@ func (a *Translator) visit(n *Node, depth int) {
 	}
 
 	a.buf.WriteString(a.tsl.Close(n))
+}
+
+func (a *Translator) text(s string) string {
+	if t, ok := a.tsl.(TextTranslator); ok {
+		return t.Text(s)
+	}
+	return sanitize(s)
 }
 
 func sanitize(s string) string {
