@@ -108,7 +108,7 @@ func singleEpicView(flags query.FlagParser, key, project, projectType, server st
 
 			resp, err = client.Search(q.Get(), q.Params().Limit)
 		} else {
-			resp, err = client.EpicIssues(key, q.Get(), q.Params().From, q.Params().Limit)
+			resp, err = api.ProxyEpicIssues(client, key, q.Get(), q.Params().From, q.Params().Limit)
 		}
 
 		if err != nil {
@@ -211,7 +211,7 @@ func epicExplorerView(cmd *cobra.Command, flags query.FlagParser, project, proje
 
 				resp, err = client.Search(q.Get(), q.Params().Limit)
 			} else {
-				resp, err = client.EpicIssues(key, "", q.Params().From, q.Params().Limit)
+				resp, err = api.ProxyEpicIssues(client, key, "", q.Params().From, q.Params().Limit)
 			}
 			if err != nil {
 				return []*jira.Issue{}

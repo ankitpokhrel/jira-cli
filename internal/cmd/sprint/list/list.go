@@ -101,7 +101,7 @@ func singleSprintView(sprintQuery *query.Sprint, flags query.FlagParser, boardID
 		if err != nil {
 			return nil, err
 		}
-		resp, err := client.SprintIssues(sprintID, q.Get(), q.Params().From, q.Params().Limit)
+		resp, err := api.ProxySprintIssues(client, sprintID, q.Get(), q.Params().From, q.Params().Limit)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +231,7 @@ func sprintExplorerView(sprintQuery *query.Sprint, flags query.FlagParser, board
 			if err != nil {
 				return []*jira.Issue{}
 			}
-			resp, err := client.SprintIssues(sprintID, iq.Get(), sprintQuery.Params().From, sprintQuery.Params().Limit)
+			resp, err := api.ProxySprintIssues(client, sprintID, iq.Get(), sprintQuery.Params().From, sprintQuery.Params().Limit)
 			if err != nil {
 				return []*jira.Issue{}
 			}
