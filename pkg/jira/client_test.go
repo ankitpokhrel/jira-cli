@@ -2,18 +2,17 @@
 package jira
 
 import (
-	"bytes"
 	"context"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ankitpokhrel/jira-cli/internal/testutil"
 )
 
 func TestGet(t *testing.T) {
@@ -298,29 +297,6 @@ func TestCFAccessRoundTripper(t *testing.T) {
 	_ = resp.Body.Close()
 }
 
-// captureStdout redirects os.Stdout to a pipe, runs fn, then returns
-// whatever was written. This is used to verify debug output.
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-
-	origStdout := os.Stdout
-	r, w, err := os.Pipe()
-	require.NoError(t, err)
-
-	os.Stdout = w
-
-	fn()
-
-	require.NoError(t, w.Close())
-	os.Stdout = origStdout
-
-	var buf bytes.Buffer
-	_, err = io.Copy(&buf, r)
-	require.NoError(t, err)
-
-	return buf.String()
-}
-
 func TestDumpRedactsAuthorizationHeader(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(200)
@@ -356,7 +332,7 @@ func TestDumpRedactsAuthorizationHeader(t *testing.T) {
 				Debug:    true,
 			}, WithTimeout(3*time.Second))
 
-			output := captureStdout(t, func() {
+			output := testutil.CaptureStdout(t, func() {
 				resp, err := client.GetV2(context.Background(), "/search", nil)
 				require.NoError(t, err)
 				_ = resp.Body.Close()
@@ -376,7 +352,7 @@ func TestDumpRedactsAuthorizationHeader(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer super-secret-mtls-token")
 
-		output := captureStdout(t, func() {
+		output := testutil.CaptureStdout(t, func() {
 			dump(req, nil)
 		})
 
@@ -404,7 +380,7 @@ func TestDumpPreservesOriginalHeaders(t *testing.T) {
 		Debug:    true,
 	}, WithTimeout(3*time.Second))
 
-	_ = captureStdout(t, func() {
+	_ = testutil.CaptureStdout(t, func() {
 		resp, err := client.GetV2(context.Background(), "/search", nil)
 		require.NoError(t, err)
 		_ = resp.Body.Close()
@@ -425,7 +401,7 @@ func TestDumpWithNoAuthorizationHeader(t *testing.T) {
 	req, err := http.NewRequest(http.MethodGet, server.URL+"/test", http.NoBody)
 	require.NoError(t, err)
 
-	output := captureStdout(t, func() {
+	output := testutil.CaptureStdout(t, func() {
 		dump(req, nil)
 	})
 
@@ -450,7 +426,7 @@ func TestDumpWithMultipleAuthorizationValues(t *testing.T) {
 	req.Header.Add("Authorization", "Bearer token-one")
 	req.Header.Add("Authorization", "Bearer token-two")
 
-	output := captureStdout(t, func() {
+	output := testutil.CaptureStdout(t, func() {
 		dump(req, nil)
 	})
 
