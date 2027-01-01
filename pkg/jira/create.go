@@ -146,7 +146,9 @@ func (*Client) getRequestData(req *CreateRequest) *createRequest {
 
 	switch v := req.Body.(type) {
 	case string:
-		cf.Description = md.ToJiraMD(v)
+		if v != "" {
+			cf.Description = md.ToJiraMD(v)
+		}
 	case *adf.ADF:
 		cf.Description = v
 	}
