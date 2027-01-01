@@ -189,8 +189,6 @@ func (l *IssueList) header() []string {
 		}
 	}
 
-	// No requested column is valid, fall back to the default columns
-	// instead of printing empty rows.
 	if len(headers) == 0 {
 		return l.defaultColumns()
 	}

@@ -2,12 +2,11 @@ package view
 
 import (
 	"bytes"
-	"io"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/ankitpokhrel/jira-cli/internal/testutil"
 	"github.com/ankitpokhrel/jira-cli/pkg/jira"
 	"github.com/ankitpokhrel/jira-cli/pkg/tui"
 )
@@ -181,7 +180,7 @@ func TestIssueRenderNonTTYMatchesPlainView(t *testing.T) {
 			Columns: []string{"type"},
 		},
 	}
-	out := captureStdout(t, func() {
+	out := testutil.CaptureStdout(t, func() {
 		assert.NoError(t, issue.Render())
 	})
 	assert.Equal(t, "TYPE\nBug\nStory\n", out)
@@ -220,23 +219,6 @@ func TestIssueHeader(t *testing.T) {
 			assert.Equal(t, tc.expected, issue.header())
 		})
 	}
-}
-
-func captureStdout(t *testing.T, fn func()) string {
-	t.Helper()
-
-	r, w, err := os.Pipe()
-	assert.NoError(t, err)
-	orig := os.Stdout
-	os.Stdout = w
-	defer func() { os.Stdout = orig }()
-
-	fn()
-	assert.NoError(t, w.Close())
-	out, err := io.ReadAll(r)
-	assert.NoError(t, err)
-	assert.NoError(t, r.Close())
-	return string(out)
 }
 
 func TestIssueRenderInCSVFormat(t *testing.T) {
