@@ -131,7 +131,7 @@ func secondPass(lines []string) string {
 			out.WriteString(line)
 
 			lineNum++
-			if lineNum < len(lines)-1 {
+			if lineNum < len(lines) {
 				out.WriteByte(newLine)
 			}
 			continue

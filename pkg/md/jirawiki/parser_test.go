@@ -79,6 +79,62 @@ h6. Heading 6`,
 	}
 }
 
+func TestParsePlainText(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		input    string
+		expected string
+	}{
+		{
+			name:     "empty input",
+			input:    "",
+			expected: "",
+		},
+		{
+			name:     "single line",
+			input:    "one",
+			expected: "one",
+		},
+		{
+			name:     "two lines",
+			input:    "one\ntwo",
+			expected: "one\ntwo",
+		},
+		{
+			name:     "last line stays on its own line",
+			input:    "one\ntwo\nthree",
+			expected: "one\ntwo\nthree",
+		},
+		{
+			name:     "carriage returns",
+			input:    "one\r\ntwo\r\nthree\r\n",
+			expected: "one\ntwo\nthree",
+		},
+		{
+			name:     "hyphen list",
+			input:    "- a\n- b\n- c",
+			expected: "- a\n- b\n- c",
+		},
+		{
+			name:     "last line with markup",
+			input:    "Intro\nSee *this*.",
+			expected: "Intro\nSee **this**.\n",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.expected, Parse(tc.input))
+		})
+	}
+}
+
 func TestParseTextEffectTags(t *testing.T) {
 	t.Parallel()
 
@@ -319,6 +375,7 @@ And, a new line.
 ---
 This is a panel description.
 And, a new line.
+
 ---
 `,
 		},
@@ -333,6 +390,7 @@ Panel description.
 **Panel Title**
 
 Panel description.
+
 ---
 `,
 		},
@@ -347,6 +405,7 @@ Panel description.
 **Panel Title**
 
 Panel description.
+
 ---
 `,
 		},
@@ -380,6 +439,7 @@ Panel description.
 `,
 			expected: `{panel
 Panel description.
+
 ---
 `,
 		},
@@ -557,7 +617,7 @@ func main() {
 6
 7
 {code}x{code}`,
-			expected: "1\n2\n3\n4\n5\n6\n7`x`\n",
+			expected: "1\n2\n3\n4\n5\n6\n7\n`x`\n",
 		},
 		{
 			name: "inline noformat on the last line should not cause infinite loop #1033",
@@ -569,7 +629,7 @@ func main() {
 6
 7
 {noformat}x{noformat}`,
-			expected: "1\n2\n3\n4\n5\n6\n7`x`\n",
+			expected: "1\n2\n3\n4\n5\n6\n7\n`x`\n",
 		},
 		{
 			name: "unclosed code tag on the last line should not cause infinite loop #1033",
@@ -581,7 +641,7 @@ func main() {
 6
 7
 {code}x`,
-			expected: "1\n2\n3\n4\n5\n6\n7\n",
+			expected: "1\n2\n3\n4\n5\n6\n7\n\n",
 		},
 		{
 			name: "inline code within text on the last line should preserve trailing text #1033",
@@ -593,7 +653,7 @@ Line 5
 Line 6
 Line 7
 See {code}SomeName{code} for details.`,
-			expected: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7See `SomeName` for details.\n",
+			expected: "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nSee `SomeName` for details.\n",
 		},
 	}
 
@@ -649,7 +709,7 @@ func TestTables(t *testing.T) {
 			name: "invalid table",
 			input: `||heading 1||heading 2||heading 3
 |col A1|col A2|col A3|`,
-			expected: "||heading 1||heading 2||heading 3|col A1|col A2|col A3|\n",
+			expected: "||heading 1||heading 2||heading 3\n|col A1|col A2|col A3|\n",
 		},
 	}
 
