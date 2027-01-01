@@ -148,6 +148,58 @@ TEST-2	Story	Open	2020-12-13 14:05:20
 	assert.Equal(t, expected, b.String())
 }
 
+func TestIssueRenderInPlainViewWithoutKeyColumn(t *testing.T) {
+	var b bytes.Buffer
+
+	issue := IssueList{
+		Project: "TEST",
+		Server:  "https://test.local",
+		Data:    getIssues(),
+		Display: DisplayFormat{
+			Plain:     true,
+			NoHeaders: false,
+			Columns:   []string{"type"},
+		},
+	}
+	assert.NoError(t, issue.renderPlain(&b, "\t"))
+
+	expected := `TYPE
+Bug
+Story
+`
+	assert.Equal(t, expected, b.String())
+}
+
+func TestIssueHeaderPlainKeepsRequestedColumnsOnly(t *testing.T) {
+	issue := IssueList{
+		Display: DisplayFormat{
+			Plain:   true,
+			Columns: []string{"type", "status"},
+		},
+	}
+	assert.Equal(t, []string{"TYPE", "STATUS"}, issue.header())
+}
+
+func TestIssueHeaderCSVKeepsRequestedColumnsOnly(t *testing.T) {
+	issue := IssueList{
+		Display: DisplayFormat{
+			CSV:     true,
+			Columns: []string{"type", "status"},
+		},
+	}
+	assert.Equal(t, []string{"TYPE", "STATUS"}, issue.header())
+}
+
+func TestIssueHeaderTUIStillPrependsKey(t *testing.T) {
+	issue := IssueList{
+		Display: DisplayFormat{
+			Plain:   false,
+			Columns: []string{"type", "status"},
+		},
+	}
+	assert.Equal(t, []string{"KEY", "TYPE", "STATUS"}, issue.header())
+}
+
 func TestIssueRenderInCSVFormat(t *testing.T) {
 	var b bytes.Buffer
 

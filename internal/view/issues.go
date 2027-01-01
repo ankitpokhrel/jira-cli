@@ -183,7 +183,7 @@ func (l *IssueList) header() []string {
 
 	// Key field is required in TUI to fetch relevant data later.
 	// So, we will prepend the field if it is not available.
-	if !hasKeyCol {
+	if !hasKeyCol && !l.Display.Plain && !l.Display.CSV {
 		headers = append([]string{fieldKey}, headers...)
 	}
 
